@@ -10,6 +10,7 @@ import { synthCrowd, synthMask } from './pose/synth';
 import { BONES, L } from './pose/landmarks';
 import { BG_VERT, Stage } from './render/stage';
 import { PRESETS, Party } from './render/party';
+import { Portal } from './render/portal';
 import { Beat } from './audio/beat';
 import { MetaLog, zip } from './capture/meta';
 import { Motion } from './platform/motion';
@@ -52,6 +53,10 @@ const octx = overlay.getContext('2d')!;
 const stage = new Stage(canvas);
 stage.opts.size = settings.size; stage.opts.shadows = settings.shadows; stage.opts.envLight = settings.envLight;
 const party = new Party(stage.bgUniforms, BG_VERT);
+// the Take On Me portal (render/portal.ts): a pass over the finished frame while it is chosen in party mode
+const portal = new Portal(stage.bgUniforms, party.maskUniforms());
+stage.post = (r) => portal.post(r);
+if (q.get('portal')) portal.hold = THREE.MathUtils.degToRad(Number(q.get('portal')) || 0);
 stage.cloneCast = (wearerId, i) => settings.scene === 'party' && settings.partyCast === 'mix' ? rosterAt(rotationIndex(wearerId) + 1 + i + mixShift) : wearerId;
 const beat = new Beat();
 const motion = new Motion();
@@ -826,6 +831,12 @@ function loop(now: number): void {
     party.update(tracker.tracks, dt, tSec, K.w / K.h, stage.ground, K);
     party.render(stage.renderer, K.w, K.h);
   }
+  // the portal stands before the nearest subject; its depths from their skeletons, the floor and (loaded) the depth model
+  portal.on = settings.scene === 'party' && party.preset.id === 'portal';
+  if (portal.on || portal.level > 0) {
+    const room = stage.depth.ready && stage.depth.cal ? (u: number, v: number) => stage.depth.metresAt(u, v) : null;
+    portal.update({ subject: party.live[0], people: party.live, ground: stage.ground, K, dt, t: tSec, beat: beat.env, grid: party.grid(), room });
+  }
   const tR = performance.now();
   stage.render(video, K, frame);
   ms.render = performance.now() - tR;
@@ -1251,7 +1262,7 @@ function boot(): void {
   scrollablePicker($('picker'));
   requestAnimationFrame(loop);
   const w = window as unknown as { __costuma: unknown };
-  w.__costuma = { stage, tracker, settings, start, choose, party, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, camera, intrinsics };
+  w.__costuma = { stage, tracker, settings, start, choose, party, portal, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, camera, intrinsics };
   if (TEST && SYNTH) void start();
 }
 boot();

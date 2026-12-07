@@ -683,7 +683,11 @@ export class Stage {
     this.renderer.shadowMap.enabled = this.opts.shadows;
     if (video) this.light.update(video, K, this.cover.mirror, frame, this.people(), this.opts.envLight);
     this.renderer.render(this.scene, this.camera);
+    // a pass over the finished frame, if one is asked for (party mode's portal: render/portal.ts)
+    this.post?.(this.renderer);
   }
+  /** drawn after the frame, over it */
+  post: ((r: THREE.WebGLRenderer) => void) | null = null;
 
   get count(): number { return this.wearers.size; }
 }

@@ -113,6 +113,15 @@ export class SceneDepth {
     if (this.map && this.cal) return { data: this.map, w: this.w, h: this.h, metres: true };
     return this.raw ? { data: this.raw.d, w: this.raw.w, h: this.raw.h, metres: false } : null;
   }
+  /** the room's depth in metres at a point of the picture (0..1, y down), from the last reading and its calibration
+   *  against the people; NaN where there is none (the portal: render/portal.ts) */
+  metresAt(u: number, v: number): number {
+    const r = this.raw, c = this.cal;
+    if (!r || !c) return NaN;
+    const x = Math.min(r.w - 1, Math.max(0, Math.floor(u * r.w))), y = Math.min(r.h - 1, Math.max(0, Math.floor(v * r.h)));
+    const inv = c.a * r.d[y * r.w + x]! + c.b;
+    return inv > 1 / 60 ? 1 / inv : 60;
+  }
   /** the debug view's cut-outs: the packed texture (a channel a person), and each channel's person and front */
   cutoutView(): { data: Uint8Array; w: number; h: number; slots: (number | null)[]; fronts: number[] } | null {
     if (!this.mw) return null;

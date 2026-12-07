@@ -40,6 +40,8 @@ export const PRESETS: Preset[] = [
   { id: 'echo', name: 'Echoes', code: 6, swatch: 'linear-gradient(90deg, #1b1033, #ff2db4 40%, #2de2ff 70%, #1b1033)' },
   { id: 'disco', name: 'Disco', code: 7, swatch: 'radial-gradient(circle at 30% 30%, #ff4fd8, transparent 45%), radial-gradient(circle at 70% 60%, #4fd1ff, transparent 45%), radial-gradient(circle at 45% 80%, #ffe14f, transparent 40%), #120820' },
   { id: 'solar', name: 'Solarize', code: 3, swatch: 'linear-gradient(135deg, #1a0b3d, #ff7a00 45%, #00e5ff 55%, #2a0b3d)' },
+  // the Take On Me portal (render/portal.ts): the picture itself here; the portal's pass draws the pencil world over it
+  { id: 'portal', name: 'Take On Me', code: 13, swatch: 'linear-gradient(90deg, transparent 22%, #1a1a1e 22% 25%, transparent 25% 75%, #1a1a1e 75% 78%, transparent 78%), repeating-linear-gradient(45deg, #f4efe2 0 4px, #c9c4b8 4px 5px), linear-gradient(90deg, #f4efe2 25%, #d98a5c 25% 75%, #f4efe2 75%)' },
   { id: 'spot', name: 'Spotlight', code: 0, swatch: 'radial-gradient(circle at 50% 40%, #fff6d8, #6a5a40 45%, #120f0a 75%)' },
 ];
 
@@ -266,7 +268,8 @@ const SCENE_FRAG = /* glsl */ `
       bg = vid * 0.8 * (1.0 + pools * 1.4) + add * (1.0 + mote * 3.0) + pools * 0.07;
       fg = vid * (1.0 + pools * 0.9) + add * 0.15;
     }
-    if (uPreset != 1 && uPreset != 2 && uPreset != 0 && uPreset != 12) bg += halo * (uPreset == 4 ? 0.0 : 1.0);
+    if (uPreset == 13) { bg = vid; fg = vid; }
+    if (uPreset != 1 && uPreset != 2 && uPreset != 0 && uPreset != 12 && uPreset != 13) bg += halo * (uPreset == 4 ? 0.0 : 1.0);
     // the dance pyramid, over any preset's room: the subjects cloned on the floor behind them, row after row, each
     // later — a canon — in the preset's own look, with a lit edge and a contact shadow
     if (uPyramid > 0.5 && uClones > 0.5) {
@@ -277,7 +280,7 @@ const SCENE_FRAG = /* glsl */ `
         bg *= 1.0 - 0.55 * exp(-dot(e, e));
         vec4 c = past(uFoot + (uv - cl.xy) / cl.z, cl.w);
         int cw = uPreset == 2 ? int(cellIx) : i - 4 * (i / 4);
-        vec3 edge = (uPreset == 12 ? vec3(0.0) : neon(float(i) * 0.13 + t * 0.05)) * clamp(1.0 - abs(c.a - 0.5) * 2.0, 0.0, 1.0) * 1.4;
+        vec3 edge = (uPreset == 12 || uPreset == 13 ? vec3(0.0) : neon(float(i) * 0.13 + t * 0.05)) * clamp(1.0 - abs(c.a - 0.5) * 2.0, 0.0, 1.0) * 1.4;
         bg = mix(bg, look(c.rgb, cw, uv, t) * (1.0 - 0.06 * float(i / 3)) + edge, c.a);
       }
     }
@@ -371,6 +374,12 @@ export class Party {
     });
     u.uSpotK!.value = k;
   }
+  /** this frame's subjects, nearest (largest in the picture) first */
+  live: Track[] = [];
+  /** the subjects' union on the effects' grid (rows top-down), for the portal's depths (render/portal.ts) */
+  grid(): { w: number; h: number; union: Float32Array } { return { w: this.fw, h: this.fh, union: this.union }; }
+  /** the subjects' cut-outs as the scene pass reads them (the same uniforms: a new mask size follows) */
+  maskUniforms(): { uMask: THREE.IUniform; uOn: THREE.IUniform } { return { uMask: this.scene.uniforms.uMask!, uOn: this.scene.uniforms.uOn! }; }
   /** the pyramid clones the people (off when the costumes make their own pyramid in 3D) */
   clones = true;
   /** the pyramid toggle (every preset) */
@@ -466,11 +475,13 @@ export class Party {
     u.uTime!.value = t; u.uAspect!.value = aspect; u.uPreset!.value = this.preset.code; u.uBeat!.value = this.beat; u.uClones!.value = this.clones ? 1 : 0; u.uPyramid!.value = this.pyramid ? 1 : 0;
     this.material.uniforms.uTime!.value = t; this.material.uniforms.uBeat!.value = this.beat;
     // in situ looks like the camera's own picture: barely any fringing, the room's bright parts do not bloom much
-    const situ = this.preset.code === 12;
-    this.material.uniforms.uCA!.value = situ ? 0.25 : 1; this.material.uniforms.uBloomK!.value = situ ? 0.45 : 1;
+    // (the portal too: its pencil is drawn from this picture, and a halo or a fringe would be drawn into it)
+    const situ = this.preset.code === 12, plain = this.preset.code === 13;
+    this.material.uniforms.uCA!.value = plain ? 0 : situ ? 0.25 : 1; this.material.uniforms.uBloomK!.value = plain ? 0.2 : situ ? 0.45 : 1;
     const fw = aspect >= 1 ? 160 : Math.max(48, Math.round(160 * aspect)), fh = aspect >= 1 ? Math.max(48, Math.round(160 / aspect)) : 160;
     if (fw !== this.fw || fh !== this.fh) this.resizeFx(fw, fh);
     const live = tracks.filter((k) => k.presence > 0).sort((a, b) => b.len.torso / -b.T.z - a.len.torso / -a.T.z).slice(0, this.subjects);
+    this.live = live;
     const ids = new Set(live.map((k) => k.id));
     for (let c = 0; c < 4; c++) if (this.chans[c] !== null && !ids.has(this.chans[c]!)) { this.chans[c] = null; this.chanMask[c] = null; }
     for (const k of live) {

@@ -414,6 +414,31 @@ in `src/main.ts`.
   whatever its elbow (`REACH_TUNE.chain`). Not measured: the hand model's ms on
   a phone (headless CPU: ~80 ms a crop; the readout and the debug recording's
   `hand` ms will say).
+- **Take On Me** (party mode's portal, `src/render/portal.ts`; founder,
+  2026-12-07: "listening to take on me.... let's do the 'real vs sketched'
+  spinning portal as a mode in party mode, complete with depth/plane
+  estimation so people can put a hand through the portal"). A comic panel
+  stands 0.32 m in front of the nearest person's chest, upright on the floor's
+  up, sized to their torso, following them over a second (a reach or a lean
+  goes through it; walking, it comes along); every 4.2 s (sooner on a strong
+  beat) it turns half round. Its plane parts two worlds: in front the room as
+  the camera sees it, behind it the same room in pencil (outlines, graphite
+  shade, strokes in the darks, the lines boiling at 12 drawings a second).
+  What is seen through the panel and lies behind its plane is drawn in the
+  other world: the person behind it is a drawing, a hand pushed out through it
+  comes out real; turned round, the room is drawn and the real one shows inside
+  the frame. Each pixel's depth: a person's from the nearest bone of their
+  skeleton in camera space (a hand reaching forward is nearer than the chest),
+  the floor's from its plane, the rest of the room's from the depth model where
+  People + things has it loaded, else far. It is a pass over the finished frame
+  (`stage.post`: the frame copied from the screen, so costumes and dancers are
+  drawn too, at their wearer's or the room's depth); `behindPanel` is the same
+  rule in TypeScript, and `tests/portal.test.ts` holds it (facing, turned,
+  edge on; a hand reached out is in front of the panel, one at the side
+  behind it). `?portal=<deg>` holds the turn for review shots. Checked headless
+  on synthetic dancers and the yoga photo, facing and turned; not seen with a
+  real hand through it, nor on a phone (its cost: a full-screen copy and pass,
+  and a depth grid on the CPU each frame).
 - **Floor** (`src/pose/ground.ts`): the pyramids stand on a ground plane
   estimated the way phone AR does without depth hardware. Up is the phone's
   gravity (`platform/motion.ts`, iOS asks at Start) when it agrees with the
