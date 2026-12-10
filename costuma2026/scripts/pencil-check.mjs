@@ -4,10 +4,15 @@
 //  - the marks cover a share of the page in the stills' range (marks: how far a pixel is from the paper toward the
 //    darkest, over 0.2 and over 0.4);
 //  - a drawing is held: at a slow rate (?pencilfps=0.1, a drawing every ten seconds) frames drawn while one drawing
-//    stands are the same picture, the next drawing is another, and no more drawings are made than the time allows.
+//    stands are the same picture, the next drawing is another, and no more drawings are made than the time allows;
+//  - the shade follows the work: drawn with its shade alone (PENCIL_TUNE.debug 4), the strokes' directions are
+//    read off the picture (each mark runs across its gradient). With following off most of the strokes' weight is
+//    within 20° of the hand's own lean; with it on, far less. The hand is given a lean of 15° for this: its own 62°
+//    is 28° from an upright leg, and strokes along a leg (strayed a little, the leg not quite upright) read as
+//    within 20° of both — the first run of this check said 56 % and 44 % and could not tell the two apart.
 // A simpler measure than the one the stills were read with (no local paper estimate: ours is even), so the bounds are
 // wide; this machine's GL is software, and what a phone's frame costs is not measured here.
-// Exit 1 on a failure.   npm run build && node scripts/pencil-check.mjs [out.png]
+// Exit 1 on a failure.   npm run build && node scripts/pencil-check.mjs [out.png [shade.png]]
 import { createRequire } from 'node:module';
 import { serveBuild } from './serve.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -94,6 +99,35 @@ if (next) {
 }
 const made = c1.n - c0.n, secs = c1.t - c0.t;
 ok(made <= Math.ceil(secs * FPS) + 1 && made >= Math.floor(secs * FPS) - 1, `${made} drawings in ${secs.toFixed(0)} s at ${FPS} a second, over ${c1.frame - c0.frame} frames`);
+// the shade's strokes alone, with and without following the work's lines: how much of them keeps the hand's lean
+const lean = (follow) => page.evaluate(async (follow) => {
+  const c = window.__costuma, T = c.PENCIL_TUNE, was = { debug: T.debug, follow: T.follow, lean: T.lean, fps: c.portal.pencil.fps };
+  T.debug = 4; T.lean = (15 * Math.PI) / 180; if (follow !== null) T.follow = follow; c.portal.pencil.fps = 1;
+  // (two drawings on: the one being made when the tune changed does not count)
+  const n0 = c.portal.pencil.drawings;
+  await new Promise((done) => { const tick = () => (c.portal.pencil.drawings >= n0 + 2 ? done() : setTimeout(tick, 100)); tick(); });
+  const g = await window.__grab(), A = window.__grabs[g.i].data, w = A.width, h = A.height, Y = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) Y[i] = (0.299 * A.data[4 * i] + 0.587 * A.data[4 * i + 1] + 0.114 * A.data[4 * i + 2]) / 255;
+  const at = (T.lean * 180) / Math.PI;
+  let all = 0, near = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    const gx = (Y[i - w + 1] + 2 * Y[i + 1] + Y[i + w + 1] - Y[i - w - 1] - 2 * Y[i - 1] - Y[i + w - 1]) / 8;
+    const gy = (Y[i + w - 1] + 2 * Y[i + w] + Y[i + w + 1] - Y[i - w - 1] - 2 * Y[i - w] - Y[i - w + 1]) / 8;
+    const m = Math.hypot(gx, gy);
+    if (m < 0.03) continue;
+    // a mark runs across its gradient (the picture's y is down: turned so that a "/" is under 90°)
+    const ang = (((Math.atan2(-gy, gx) * 180) / Math.PI + 90) % 180 + 180) % 180;
+    const d = Math.abs(((ang - at + 90) % 180 + 180) % 180 - 90);
+    all += m; if (d < 20) near += m;
+  }
+  T.debug = was.debug; T.follow = was.follow; T.lean = was.lean; c.portal.pencil.fps = was.fps;
+  return { share: near / Math.max(1e-6, all), weight: all, at, i: g.i };
+}, follow);
+const off = await lean(0), on = await lean(null);
+ok(off.weight > 50 && off.share > 0.45, `with following off, ${(100 * off.share).toFixed(0)} % of the shade's strokes are within 20° of the hand's lean (set to ${off.at.toFixed(0)}° for this)`);
+ok(on.weight > 50 && on.share < 0.75 * off.share, `with it on, ${(100 * on.share).toFixed(0)} %: the strokes have turned to the work's lines`);
+if (process.argv[3]) { const { writeFileSync } = await import('node:fs'); writeFileSync(process.argv[3], Buffer.from((await page.evaluate((i) => window.__grabs[i].cv.toDataURL('image/png'), on.i)).split(',')[1], 'base64')); }
 if (process.argv[2]) { const { writeFileSync } = await import('node:fs'); writeFileSync(process.argv[2], Buffer.from((await page.evaluate((i) => window.__grabs[i].cv.toDataURL('image/png'), (next ?? first).i)).split(',')[1], 'base64')); }
 console.log(fails ? `${fails} failed` : 'all ok');
 await browser.close();

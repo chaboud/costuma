@@ -519,12 +519,39 @@ in `src/main.ts`.
   where a per-pixel edge breaks into dashes; their thresholds are shares of
   the page's mean gradient (a dim room is still drawn) and texture fades where
   the flow has no one direction. Shade is strokes, not a screen: units 72 px
-  long and 7.5 apart leaning 62°, in patches of 130 px that each have their
-  own gap, lean and bareness, a stroke's tone read at its middle (so it
-  overshoots an edge, as a hand's does), crossed only in the darkest, with
-  thinner strokes following the form on people, level dashes in a room that
-  has people cut out of it, and a smudge of graphite under the darks; lead on
-  lavender paper, never darker than 0.94 of the way to the lead. It is drawn
+  long and 7.5 apart, in patches of 130 px that each have their own gap,
+  direction and bareness, crossed only in the darkest masses (the tone read
+  broad, so a thin limb gets no ladder of ticks across it), with thinner
+  strokes along the form where there is one, level dashes in a room that has
+  people cut out of it, and a smudge of graphite under the darks; lead on
+  lavender paper, never darker than 0.94 of the way to the lead. Later the
+  same day: "We need slightly stronger stroking and image contrast (like
+  someone shaded a sketch), and it would be nice if the pencil stroking
+  followed the lines of the work more (valleys of edge detection or smoothed
+  gradient probably does it, but play around)". Three changes. A patch takes
+  the way the work's lines run (the flow field at three breadths; four
+  patches in five, the fifth keeps the hand's 62° lean), read at its middle
+  or, with nothing sure there, the surest of four places about it (the flow
+  is 8 bits a channel: a thin leg off to one side of a patch as broad as a
+  body left nothing at the middle, and the patch kept the hand's lean), and
+  its strokes bend with those lines across it. The tone a stroke is there by
+  is judged by the page's own levels, not its mean alone: paper is the mean
+  luma plus 0.4 of its standard deviation, the darkest shade 1.6 deviations
+  under that (a frame of the video's live action measured mean 0.34, a face
+  0.37, dark hair 0.23, the room 0.20–0.25: against the mean alone almost
+  nothing was dark enough to shade). And a stroke has its own tone to be
+  there by (darker shade is more strokes, each whole and pressed harder; a
+  faint one used to show as its middle alone, a scratch) and is cut where it
+  runs out past its shade. Measured with the shade drawn alone
+  (`PENCIL_TUNE.debug = 4`; 1–3 show the tone, the flow and the people): on a
+  beach yoga photo the strokes on the front leg within 20° of the leg went
+  from 11 % with following off to 44 % with it on, on the sea's level band
+  13 % to 68 %; the same measure before the surest-of-four fix read 61 % and
+  47 % on the dancers and failed the check below. Read with the stills'
+  measure, marks over 0.2 went from 12.6 to 18.8 % (a video frame), 5.1 to
+  10.2 % (the yoga photo) and 8.7 to 9.8 % (the dancers), darkest marks from
+  0.41–0.45 of the paper to 0.36–0.38 (the video's own: 0.47 and 0.17). It
+  is drawn
   12 times a second and held (`?pencilfps=`): the frames between show the same
   drawing, the strokes stand for two drawings, and the real side of the panel
   keeps the camera's rate. That rate is a choice, not a finding: no source
@@ -533,16 +560,19 @@ in `src/main.ts`.
   animation on twos. `tests/pencil.test.ts` holds the cadence (as many
   drawings a second as the rate, each held as long as the next, never back);
   `scripts/pencil-check.mjs` checks in a browser, on the synthetic dancers in
-  costume, that the paper is lavender, the darkest marks 0.43 of it, marks
-  over 0.2 and 0.4 at 9.7 % and 7.0 % of the page, a drawing held pixel for
-  pixel across frames and the next one another picture (9.6 % of pixels
-  changed). Read with the stills' own measure, three test pictures (two frames
-  of people from the video's live action, a beach yoga photo) came out at
-  5.5–9.9 % and 3.3–6.6 %, marks 3.8–6.7 px across, darkest 0.44–0.50 of the
-  paper. `?pencil=all` draws the whole picture, no panel. Not seen with a real
+  costume, that the paper is lavender, the darkest marks 0.38 of it, marks
+  over 0.2 and 0.4 at 10.5–10.9 % and 7.4–7.6 % of the page (three runs), a
+  drawing held pixel for pixel across frames and the next one another picture
+  (10.5 % of pixels changed), and that the shade follows the work: with the
+  hand's lean set to 15° (its own 62° is too near an upright leg to tell
+  apart) 61 % of the strokes' weight is within 20° of the lean with following
+  off and 26–27 % with it on. `?pencil=all` draws the whole picture, no panel. Not seen with a real
   hand through it, nor on a phone: what it costs (six passes over about half a
   megapixel twelve times a second and a full-screen pass each frame, where it
-  was one pass a frame; plus the depth grid on the CPU), whether 12 a second
+  was one pass a frame; the drawing pass now reads the flow up to fifteen
+  times more a pixel for each of three layers of strokes; plus the depth grid
+  on the CPU), whether the shade is too heavy on a real room (the test
+  pictures are three), whether 12 a second
   reads as drawn or as stutter beside a camera picture at full rate, and
   whether a fast arm shows its held drawing lagging the panel's edge, which is
   cut each frame.

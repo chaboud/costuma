@@ -22,9 +22,14 @@
 //  4. a difference of Gaussians taken across the flow: dark where a line belongs;
 //  5. that gathered along the flow (lines that run on and swoop, their weight following the edge's strength), and
 //     the shade laid over it stroke by stroke: every stroke a unit with its own length, lean, bend and pressure,
-//     tapering at both ends, laid in patches that share a direction (the hand's, or the form's where the flow is
-//     plain), and drawn whole or not at all by the tone at its middle, so strokes overshoot the shade's edge as a
-//     hand's do.
+//     tapering at both ends, laid in patches that share a direction: the way the work's lines run there (the flow
+//     taken broad; four patches in five, wherever anything in the patch runs one way), bending with those lines
+//     across the patch, else the hand's own lean. A stroke is there or not by the tone at its middle (darker shade is
+//     more strokes, pressed harder), and is cut short where it runs out past its shade. The tone is judged by the
+//     page's own levels (its mean luma and spread), so a dim, flat picture is shaded like a bright one.
+// Founder, later the same day: "We need slightly stronger stroking and image contrast (like someone shaded a
+// sketch), and it would be nice if the pencil stroking followed the lines of the work more (valleys of edge
+// detection or smoothed gradient probably does it, but play around)": the levels, the pressure, the following.
 // It is drawn PENCIL_TUNE.fps times a second, not every frame: the drawn world moves on held drawings while the
 // real one moves at the camera's rate, and the five passes cost a fraction of a frame.
 import * as THREE from 'three';
@@ -52,10 +57,32 @@ export const PENCIL_TUNE = {
   room: 0.6,
   /** shade: how much darker than its surroundings a tone is before a smudge starts, before strokes start, and where
    *  they are full; how much of the surroundings is the page's mean (the rest: the tone round about) */
-  smudge0: 0.14, hatch0: 0.3, hatch1: 0.6, cross0: 0.95, page: 0.45,
+  smudge0: 0.14, hatch0: 0.3, hatch1: 0.6, cross0: 1.25, page: 0.5,
   /** the hand's strokes: lean (radians from level, "/"), spacing, length, width; a patch's size and how far its
    *  lean strays; how far a stroke bends over its length (the wrist's arc) */
   lean: 1.08, gap: 7.5, len: 72, wide: 5.0, patch: 130, stray: 0.24, bend: 20,
+  /** the shade goes the way the work's lines go (founder, 2026-12-10: "it would be nice if the pencil stroking
+   *  followed the lines of the work more (valleys of edge detection or smoothed gradient probably does it)"): the
+   *  share of a layer's patches that take the way the lines near them run, where they run one way, in place of the
+   *  hand's lean; and how far (radians) a patch's strokes may turn with those lines from one end of it to the other */
+  follow: 0.8, sway: 0.8,
+  /** how dark a full stroke is, and the smudge under the strokes at its darkest (shares of the way to the lead) */
+  ink: 0.92, wash: 0.3,
+  /** the page's levels, for the tone the shade is judged by (founder, 2026-12-10: "slightly stronger stroking and
+   *  image contrast (like someone shaded a sketch)"): what stands for paper is lighter than the page's mean luma by
+   *  this many of its spreads (its standard deviation), and the darkest shade is this many spreads below paper (no
+   *  fewer than `flat` of luma: a picture with no contrast is not shaded as if it had). Measured on a frame of the
+   *  video's live action: mean 0.34, a face 0.37, dark hair 0.23, the room behind 0.20–0.25: judged against the mean
+   *  alone, as it was, nothing there was dark enough to shade */
+  light: 0.4, span: 1.6, flat: 0.1,
+  /** how much of a stroke that runs out past its shade is cut off there (0: drawn whole, as far as it goes; 1: cut
+   *  where the tone under it has gone): long strokes across a thin limb left it bristling */
+  trim: 0.85,
+  /** how broad a look (a mip of the tone, itself a quarter size) decides a cross-hatch stroke: a mass, not a limb */
+  mass: 2.6,
+  /** review: 1 draws the tone the shade is judged by (white: none; black: 1 and over), 2 the way the work's lines
+   *  run (the hue) and how sure (the brightness), 3 who is a person, 4 the drawing with its shade alone (no lines) */
+  debug: 0,
   /** paper and lead */
   paper: [0.8, 0.825, 0.945] as [number, number, number], lead: [0.21, 0.24, 0.36] as [number, number, number],
 };
@@ -101,10 +128,13 @@ const TONE = COMMON + /* glsl */ `
   uniform sampler2D uFrame;
   uniform vec2 uPx;
   void main() {
-    float y = 0.0;
-    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++)
-      y += dot(texture2D(uFrame, vUv + (vec2(float(i), float(j)) - 1.5) * uPx).rgb, vec3(0.299, 0.587, 0.114));
-    gl_FragColor = vec4(vec3(y / 16.0), 1.0);
+    float y = 0.0, y2 = 0.0;
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      float l = dot(texture2D(uFrame, vUv + (vec2(float(i), float(j)) - 1.5) * uPx).rgb, vec3(0.299, 0.587, 0.114));
+      y += l; y2 += l * l;
+    }
+    // (the mean, and the mean square: its mips then hold the page's spread)
+    gl_FragColor = vec4(y / 16.0, y2 / 16.0, 0.0, 1.0);
   }`;
 
 // 2, 3. a Gaussian along one axis (sigma: two steps)
@@ -161,6 +191,11 @@ const DRAW = COMMON + /* glsl */ `
   uniform vec4 uShade;  // smudge0, hatch0, hatch1, cross0
   uniform vec4 uHand;   // lean, gap, len, wide
   uniform vec4 uPatch;  // patch, stray, bend, page
+  uniform vec4 uFollow; // follow, sway, ink, wash
+  uniform vec3 uLight;  // light, span, flat
+  uniform float uDebug, uTrim, uMass;
+  // the page's levels (main sets them): what stands for paper, and from there to the darkest shade
+  float gRef, gSpan;
   uniform vec3 uPaper, uLead;
   vec2 uvOf(vec2 rp) { return rp * uS * uPx; }
   // how much of a person is here (the party's cut-outs, on the camera's picture)
@@ -193,20 +228,36 @@ const DRAW = COMMON + /* glsl */ `
   }
   // how much darker than its surroundings the page is here (0: no darker; 1: as dark as it gets): the tone a hand
   // would shade. The surroundings: the tone round about, and the whole page's.
-  float toneAt(vec2 uv) {
-    float Yb = textureLod(uTone, uv, 0.6).r;
-    float Yl = textureLod(uTone, uv, 3.6).r, Yp = textureLod(uTone, vec2(0.5), 16.0).r;
-    float around = mix(Yl, Yp, uPatch.w);
-    return (around - Yb) / max(0.08, around * 0.8);
+  float toneAt(vec2 uv, float lod) {
+    float Yb = textureLod(uTone, uv, lod).r;
+    float Yl = textureLod(uTone, uv, 3.6).r;
+    float around = mix(Yl, gRef, uPatch.w);
+    return (around - Yb) / gSpan;
+  }
+  // the way the work's lines run about a point (radians from level) and how sure that is (0: no lines near, or
+  // lines every way; 1: one way): the flow taken broad, which is the mean of the gradients round about by their
+  // strength. The lines near first; where there are none, those further off (so the middle of a sleeve goes the
+  // way its edges go)
+  vec2 wayAt(vec2 uv) {
+    vec4 F = textureLod(uFlow, uv, 3.0);
+    vec2 fv = F.rg * 2.0 - 1.0;
+    float l = length(fv);
+    if (l < 0.04) { F = textureLod(uFlow, uv, 5.0); fv = F.rg * 2.0 - 1.0; l = length(fv); }
+    if (l < 0.04) { F = textureLod(uFlow, uv, 6.5); fv = F.rg * 2.0 - 1.0; l = length(fv); }
+    float sure = smoothstep(0.015, 0.05, l) * smoothstep(0.25, 0.6, l / max(F.a, 1e-3));
+    return vec2(0.5 * atan(fv.y, fv.x) + 1.5708, sure);
   }
   /**
    * One layer of strokes. The page is laid out in patches (their edges irregular) that each share a direction: the
-   * hand's lean, strayed a little, or (follow, where the flow is plain at the patch's middle) the way the form runs
-   * there. A patch is rows of strokes; each stroke is a unit: its own length, place in its row, lean, pressure, and
-   * a taper at both ends; the whole patch bent into an arc (the wrist swings). A stroke is there by the tone at its
-   * own middle (lo..hi), so it is drawn whole, overshooting the shade's edge, or not at all.
+   * hand's lean, strayed a little, or (follow: that share of the patches, where the work's lines near the patch's
+   * middle run one way) the way those lines run, turned by the turn asked (0: along them; a cross-hatch is turned). A
+   * patch that goes the work's way also bends with it: its strokes turn as the lines beside them turn. A patch is
+   * rows of strokes; each stroke is a unit: its own length, place in its row, lean, pressure, and a taper at both
+   * ends; the whole patch bent into an arc (the wrist swings). A stroke is there by the tone at its own middle
+   * (lo..hi), so it is drawn whole, overshooting the shade's edge, or not at all; the darker that tone, the harder
+   * it is pressed.
    */
-  float strokes(vec2 rp, float seed, float lean, float gap, float len, float wide, float follow, float lo, float hi, float weight) {
+  float strokes(vec2 rp, float seed, float lean, float gap, float len, float wide, float follow, float turn, float lo, float hi, float weight, float under, float mass) {
     float P = uPatch.x;
     vec2 cell = floor((rp + (vec2(noise(rp / 61.0 + seed), noise(rp / 53.0 + seed + 5.0)) - 0.5) * P * 0.6) / P);
     vec2 pc = (cell + 0.5) * P;
@@ -217,9 +268,25 @@ const DRAW = COMMON + /* glsl */ `
     float bare = smoothstep(0.12, 0.22, h7);
     gap *= 0.85 + 0.55 * hash(cell + seed * 4.3 + 23.0);
     float ang = (h7 > 0.92 ? 3.14159 - lean : lean) + (h1 - 0.5) * uPatch.y;
-    vec4 F = textureLod(uFlow, uvOf(pc), 0.0);
-    vec2 fv = F.rg * 2.0 - 1.0;
-    if (h3 < follow && F.a > 2e-3 && length(fv) > 0.45 * F.a) ang = 0.5 * atan(fv.y, fv.x) + 1.5708 + (h1 - 0.5) * 0.2;
+    // the way the work's lines run in this patch: at its middle, or (none sure there: a thin limb off to one side
+    // of a patch as broad as a body) the surest of four places about it
+    vec2 way = wayAt(uvOf(pc));
+    for (int q = 0; q < 4; q++) {
+      if (way.y > 0.8) break;
+      vec2 w2 = wayAt(uvOf(pc + vec2(q < 2 ? -0.27 : 0.27, q == 0 || q == 2 ? -0.27 : 0.27) * P));
+      if (w2.y > way.y) way = w2;
+    }
+    // a layer that only ever goes along the form (follow past 1) is not laid where there is no form to go along
+    float formed = follow > 1.5 ? smoothstep(0.35, 0.65, way.y) : 1.0;
+    if (h3 < follow && way.y > 0.5) {
+      ang = way.x + turn + (h1 - 0.5) * uPatch.y * 0.5;
+      // within the patch, by the lines here: half the turn of their way from the patch's middle (a curve whose
+      // direction has turned by an angle has left its tangent by half of it); a direction is the same half round
+      vec2 here = wayAt(uvOf(rp));
+      float d = here.x + turn - ang;
+      d -= 3.14159 * floor(d / 3.14159 + 0.5);
+      ang += here.y * clamp(d, -uFollow.y, uFollow.y) * 0.5;
+    }
     float c = cos(ang), s = sin(ang);
     vec2 o = rp - pc;
     vec2 r = vec2(c * o.x + s * o.y, -s * o.x + c * o.y);
@@ -238,15 +305,27 @@ const DRAW = COMMON + /* glsl */ `
     // the stroke's middle, back on the page (out of the bend and the turn), and the tone there
     float by = my - h1 * gap - curve * mx * mx;
     vec2 mid = pc + vec2(c * mx - s * by, s * mx + c * by);
-    float tn = toneAt(uvOf(mid)) * weight;
-    float there = smoothstep(lo, hi, tn + (h4 - 0.5) * 0.22);
+    float tn = toneAt(uvOf(mid), mass) * weight;
+    // each stroke has its own tone to be there by, somewhere from lo to hi: darker shade is more strokes, each one
+    // whole (a faint one showed as its middle alone: a scratch)
+    float th = mix(lo, hi, h4 * 0.8);
+    float there = smoothstep(th - 0.03, th + 0.05, tn);
     float tip = 1.0 - smoothstep(hl * 0.45, hl, abs(u));
-    float w = wide * (0.7 + 0.5 * h5) * (0.35 + 0.65 * tip) * (0.7 + 0.3 * there);
+    float hard = smoothstep(lo, hi + 0.45, tn);
+    float w = wide * (0.7 + 0.5 * h5) * (0.35 + 0.65 * tip) * (0.7 + 0.3 * there) * (0.9 + 0.3 * hard);
     float ink = 1.0 - smoothstep(w * 0.5 - 0.7, w * 0.5 + 0.7, abs(v));
-    return ink * smoothstep(0.0, 0.5, tip) * there * (0.72 + 0.28 * h6) * bare * (0.8 + 0.2 * h2);
+    // where it has run out past its shade (the tone under this point of it gone), it stops, a little further for
+    // one stroke than the next
+    ink *= mix(1.0, smoothstep(lo * 0.15, lo * 0.6, under * weight + (h5 - 0.5) * 0.08), uTrim);
+    return ink * smoothstep(0.0, 0.5, tip) * there * (0.72 + 0.28 * h6) * bare * (0.8 + 0.2 * h2) * (0.82 + 0.3 * hard) * formed;
   }
   void main() {
     vec2 rp = vUv / uPx / uS;
+    // the page's levels: its mean luma and its spread (the tone's last mip holds the mean and the mean square)
+    vec2 M = textureLod(uTone, vec2(0.5), 16.0).rg;
+    float sd = sqrt(max(M.g - M.r * M.r, 0.0));
+    gRef = M.r + uLight.x * sd;
+    gSpan = max(uLight.z, uLight.y * sd);
     float cut = max(max(uOn.r, uOn.g), max(uOn.b, uOn.a));
     float person = personAt(vUv);
     // a person is drawn in full; the room behind fainter (with no cut-out at all, everything between the two)
@@ -262,18 +341,24 @@ const DRAW = COMMON + /* glsl */ `
     float gm = max(0.02, textureLod(uFlow, vec2(0.5), 16.0).a);
     float line = max(smoothstep(uLine.y * gm, uLine.z * gm, e.x), 0.7 * smoothstep(uLine.y * gm * 1.5, uLine.z * gm * 2.2, e.y)) * press;
     // shade: a smudge of graphite where it is darker than round about, strokes over it where it is darker still
-    float tone = toneAt(vUv) * who;
-    float smudge = smoothstep(uShade.x, 1.0, tone) * (0.22 + 0.16 * noise(rp / 11.0 + uSeedH) * noise(rp / 3.0 + uSeedH + 7.0));
-    // the hand's own hatch, bold and close, one way
-    float h = strokes(rp, 1.0 + uSeedH, uHand.x, uHand.y, uHand.z, uHand.w, 0.0, uShade.y, uShade.z, who);
-    // across it, shorter, in the darkest only
-    h = max(h, strokes(rp, 7.0 + uSeedH, uHand.x - 1.25, uHand.y * 1.1, uHand.z * 0.7, uHand.w * 0.8, 0.0, uShade.w, uShade.w + 0.35, who) * 0.85);
-    // along the form (cloth, hair): long, thinner strokes, far apart, in the half tones of people
-    h = max(h, strokes(rp, 13.0 + uSeedH, uHand.x + 0.5, uHand.y * 3.0, uHand.z * 1.7, uHand.w * 0.7, 1.0, uShade.x + 0.06, uShade.y + 0.1, who * person) * 0.65 * (1.0 - smoothstep(uShade.y, uShade.z, tone)));
+    float under = toneAt(vUv, 0.6), tone = under * who;
+    float smudge = smoothstep(uShade.x, 0.95, tone) * uFollow.w * (0.75 + 0.5 * noise(rp / 11.0 + uSeedH) * noise(rp / 3.0 + uSeedH + 7.0));
+    // the hatch, bold and close: along the work's lines where they are plain, else the hand's own lean
+    float h = strokes(rp, 1.0 + uSeedH, uHand.x, uHand.y, uHand.z, uHand.w, uFollow.x, 0.0, uShade.y, uShade.z, who, under, 0.6);
+    // across it, shorter, where it is darker still and a mass (the tone read broad: no ticks across a thin limb)
+    h = max(h, strokes(rp, 7.0 + uSeedH, uHand.x - 1.25, uHand.y * 1.1, uHand.z * 0.7, uHand.w * 0.8, uFollow.x, -1.25, uShade.w, uShade.w + 0.35, who, under, uMass) * 0.85);
+    // along the form (cloth, hair): long, thinner strokes, far apart, in the half tones
+    h = max(h, strokes(rp, 13.0 + uSeedH, uHand.x + 0.5, uHand.y * 3.0, uHand.z * 1.7, uHand.w * 0.7, 2.0, 0.0, uShade.x + 0.06, uShade.y + 0.1, who * mix(0.6, 1.0, person), under, 0.6) * 0.65 * (1.0 - smoothstep(uShade.y, uShade.z, tone)));
     // the room: a few short level dashes where it is dark (a floor's shadow, a corner)
-    h = max(h, strokes(rp, 19.0 + uSeedH, 0.04, uHand.y * 2.8, uHand.z * 0.4, uHand.w * 0.75, 0.0, uShade.y, uShade.z, (1.0 - person) * cut * 0.8) * 0.6);
-    float dark = 1.0 - (1.0 - line * 0.88) * (1.0 - h * 0.86) * (1.0 - smudge);
+    h = max(h, strokes(rp, 19.0 + uSeedH, 0.04, uHand.y * 2.8, uHand.z * 0.4, uHand.w * 0.75, 0.0, 0.0, uShade.y, uShade.z, (1.0 - person) * cut * 0.8, under, 0.6) * 0.6);
+    if (uDebug > 3.5) line = 0.0;
+    float dark = 1.0 - (1.0 - line * 0.88) * (1.0 - h * uFollow.z) * (1.0 - smudge);
     gl_FragColor = vec4(mix(uPaper, uLead, clamp(dark, 0.0, 0.94)), 1.0);
+    if (uDebug > 0.5 && uDebug < 3.5) {
+      vec2 wy = wayAt(vUv);
+      vec3 hue = 0.5 + 0.5 * cos(2.0 * wy.x + vec3(0.0, 2.094, 4.189));
+      gl_FragColor.rgb = uDebug < 1.5 ? vec3(1.0 - clamp(tone, 0.0, 1.0)) : uDebug < 2.5 ? hue * (0.25 + 0.75 * wy.y) : vec3(person, cut, who);
+    }
   }`;
 
 export class Pencil {
@@ -311,7 +396,7 @@ export class Pencil {
     this.draw = mat(DRAW, {
       uDog: { value: null }, uFlow: { value: null }, uTone: { value: null }, uMask: mask.uMask, uOn: mask.uOn, uCrop: shared.uCrop, uMirror: shared.uMirror,
       uS: S, uSeed: seed, uSeedH: { value: 0 }, uPx: px,
-      uLine: { value: new THREE.Vector4() }, uShade: { value: new THREE.Vector4() }, uHand: { value: new THREE.Vector4() }, uPatch: { value: new THREE.Vector4() },
+      uLine: { value: new THREE.Vector4() }, uShade: { value: new THREE.Vector4() }, uHand: { value: new THREE.Vector4() }, uPatch: { value: new THREE.Vector4() }, uFollow: { value: new THREE.Vector4() }, uLight: { value: new THREE.Vector3() }, uDebug: { value: 0 }, uTrim: { value: 0 }, uMass: { value: 0 },
       uPaper: { value: new THREE.Vector3() }, uLead: { value: new THREE.Vector3() },
     });
     this.quad.frustumCulled = false;
@@ -368,6 +453,11 @@ export class Pencil {
     (d.uShade!.value as THREE.Vector4).set(T.smudge0, T.hatch0, T.hatch1, T.cross0);
     (d.uHand!.value as THREE.Vector4).set(T.lean, T.gap, T.len, T.wide);
     (d.uPatch!.value as THREE.Vector4).set(T.patch, T.stray, T.bend, T.page);
+    (d.uFollow!.value as THREE.Vector4).set(T.follow, T.sway, T.ink, T.wash);
+    (d.uLight!.value as THREE.Vector3).set(T.light, T.span, T.flat);
+    d.uDebug!.value = T.debug;
+    d.uTrim!.value = T.trim;
+    d.uMass!.value = T.mass;
     (d.uPaper!.value as THREE.Vector3).fromArray(T.paper);
     (d.uLead!.value as THREE.Vector3).fromArray(T.lead);
     const before = renderer.getRenderTarget(), auto = renderer.autoClear;
