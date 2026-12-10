@@ -11,6 +11,7 @@ import { BONES, L } from './pose/landmarks';
 import { BG_VERT, Stage } from './render/stage';
 import { PRESETS, Party } from './render/party';
 import { Portal } from './render/portal';
+import { portalTouch } from './ui/portal-touch';
 import { Beat } from './audio/beat';
 import { MetaLog, zip } from './capture/meta';
 import { Motion } from './platform/motion';
@@ -656,8 +657,20 @@ function screenOf(t: Track): { x: number; y: number } {
   if (c.mirror) x = c.cw - x;
   return { x, y };
 }
+// the portal by hand while it is the party's mode (ui/portal-touch.ts): taps on the picture are its, not the costumes'
+const portalActive = () => started && settings.scene === 'party' && party.preset.id === 'portal';
+/** a point of the page (CSS px) as the camera's ray through it (camera space, z = −1) */
+function rayAt(x: number, y: number): THREE.Vector3 | null {
+  const r = canvas.getBoundingClientRect(), c = stage.cover, K = intrinsics();
+  const cx = x - r.left, cy = y - r.top;
+  if (cx < 0 || cy < 0 || cx > c.cw || cy > c.ch) return null;
+  const vx = c.ox + (c.mirror ? c.cw - cx : cx) / c.s, vy = c.oy + cy / c.s;
+  return new THREE.Vector3((vx - K.cx) / K.f, -(vy - K.cy) / K.f, -1);
+}
+portalTouch(canvas, portal, rayAt, portalActive, () => stage.cover.mirror);
 canvas.addEventListener('click', (e) => {
   if (!started) return;
+  if (portalActive()) { swallowTap = false; return; }
   if (swallowTap) { swallowTap = false; return; }
   if (settings.scene === 'party' && settings.partyCostumes === 'off') {
     const i = PRESETS.findIndex((p) => p.id === settings.effect);

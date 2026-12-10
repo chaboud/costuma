@@ -435,7 +435,24 @@ in `src/main.ts`.
   drawn too, at their wearer's or the room's depth); `behindPanel` is the same
   rule in TypeScript, and `tests/portal.test.ts` holds it (facing, turned,
   edge on; a hand reached out is in front of the panel, one at the side
-  behind it). `?portal=<deg>` holds the turn for review shots. Checked headless
+  behind it). `?portal=<deg>` holds the turn for review shots. By hand
+  (`src/ui/portal-touch.ts`; founder, 2026-12-10: "touch (including multi
+  finger) to move the frame, to 'zoom' (move in and out), and tap to flip"):
+  one finger drags it (it stays under the finger at its depth), two fingers
+  pinch it nearer or further (0.45–6 m), move it by their middle and turn it
+  by their twist, a tap turns it half round; taps on the picture are the
+  portal's in this mode (no costume or effect change). Put somewhere, it stays
+  there in the room (someone can walk through it) and turns only when tapped;
+  left alone 10 s it roams again: back to its person over a second, turning by
+  itself, floating a little (with no one, it drifts round the middle of the
+  room). A tap is timed by the events' own stamps (a slow frame between them is
+  not a long press). `scripts/portal-touch-check.mjs` checks every gesture
+  with touch points through the debugger. The pencil (same day: "More
+  sketching and stroking"): outlines drawn three times, each pass a little off
+  and lighter, skipping on the paper's tooth; hatching in patches of straight
+  strokes, each patch at its own angle (one angle wandering over the page
+  curled them into wood grain), three layers by tone, each stroke of its own
+  length and pressure; all of it boiling at twelve drawings a second. Checked headless
   on synthetic dancers and the yoga photo, facing and turned; not seen with a
   real hand through it, nor on a phone (its cost: a full-screen copy and pass,
   and a depth grid on the CPU each frame).

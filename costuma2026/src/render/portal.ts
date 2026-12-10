@@ -35,6 +35,13 @@ export const PORTAL_TUNE = {
   dwell: 4.2, turn: 1.15, beatTurn: 0.65,
   /** seconds to fade in or out (the mode chosen, or left) */
   fade: 0.45,
+  /** seconds untouched before it roams again (follows its person and turns by itself), and how closely it keeps under
+   *  a finger meanwhile (seconds: a glide, not a lag) */
+  idle: 10, hand: 0.05,
+  /** metres: how near and how far the fingers may bring it */
+  nearest: 0.45, farthest: 6,
+  /** roaming: a slow float round where it would stand (metres; seconds a sway) */
+  sway: 0.06, swaySecs: 7,
   /** metres: the room where nothing nearer is known */
   far: 9,
 };
@@ -97,29 +104,58 @@ const FRAG = /* glsl */ `
   float lum(vec2 uv) { return luma(texture2D(uFrame, uv).rgb); }
   // a stroke of width w (pixels) at distance s (pixels) from its line, antialiased
   float stroke(float s, float w) { return 1.0 - smoothstep(w * 0.5 - 0.6, w * 0.5 + 0.6, abs(s)); }
-  // the frame in pencil: the a-ha video's look (rotoscoped graphite on paper): its outlines, hatching by tone, paper,
-  // the lines boiling at twelve drawings a second
-  vec3 pencil(vec2 uv) {
-    vec2 px = 1.0 / uRes, sp = uv * uRes / uDpr;
-    float boil = floor(uTime * 12.0);
-    vec2 wob = (vec2(noise(sp / 18.0 + boil * 3.7), noise(sp / 18.0 + boil * 5.3 + 11.0)) - 0.5) * 1.6 * px * uDpr;
-    vec2 q = uv + wob, o = px * uDpr * 1.2;
+  // an edge's strength at q, read r pixels out (a Sobel on the luma)
+  float edgeAt(vec2 q, float r) {
+    vec2 o = r / uRes;
     float tl = lum(q + vec2(-o.x, o.y)), tc = lum(q + vec2(0.0, o.y)), tr = lum(q + o);
     float ml = lum(q - vec2(o.x, 0.0)), mr = lum(q + vec2(o.x, 0.0));
     float bl = lum(q - o), bc = lum(q - vec2(0.0, o.y)), br = lum(q + vec2(o.x, -o.y));
     float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl), gy = (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br);
-    // the video's drawings are mostly line on white: outlines first, a soft graphite shade in the shadows, strokes
-    // only in the real darks (crosshatched mid tones turned a dim room to grey felt)
-    float ink = smoothstep(0.07, 0.3, length(vec2(gx, gy)));
-    float tone = 1.0 - smoothstep(0.04, 0.6, lum(q));
-    float shade = smoothstep(0.35, 1.0, tone) * 0.28;
-    float jit = noise(sp / 26.0 + boil) * 1.5;
-    float h1 = stroke(mod(sp.x + sp.y + jit, 6.0) - 3.0, 0.8 + 0.9 * tone) * smoothstep(0.62, 0.78, tone);
-    float h2 = stroke(mod(sp.x - sp.y + jit, 6.0) - 3.0, 0.8 + 0.8 * tone) * smoothstep(0.84, 0.95, tone);
-    float hatch = max(h1, h2) * (0.45 + 0.4 * noise(sp / 9.0 + boil * 1.3));
-    vec3 paper = vec3(0.96, 0.945, 0.9) * (0.975 + 0.025 * noise(sp * 0.45 + boil * 0.1));
-    vec3 lead = vec3(0.14, 0.14, 0.17);
-    float dark = clamp(max(ink * 0.92, max(hatch * 0.6, shade)), 0.0, 1.0);
+    return length(vec2(gx, gy));
+  }
+  // a layer of hatching: patches of parallel strokes gap (CSS) pixels apart near angle ang, each patch at its own
+  // angle (a hand lays strokes in patches; an angle that wandered over the page curled them into wood grain), the
+  // patches' edges irregular; each stroke broken into dashes of its own length and pressure, a little off its row
+  float hatch(vec2 sp, float ang, float gap, float w, float seed) {
+    float P = 44.0;
+    vec2 cell = floor((sp + (vec2(noise(sp / 31.0 + seed), noise(sp / 29.0 + seed + 5.0)) - 0.5) * 26.0) / P);
+    ang += (hash(cell + seed) - 0.5) * 0.55;
+    vec2 o = sp - (cell + 0.5) * P;
+    float c = cos(ang), s = sin(ang);
+    vec2 r = vec2(c * o.x + s * o.y, -s * o.x + c * o.y);
+    r.y += hash(cell + seed * 1.37) * gap;
+    seed += dot(cell, vec2(3.1, 7.7));
+    float row = floor(r.y / gap);
+    float across = r.y - (row + 0.5) * gap + (noise(vec2(r.x / 30.0, row) + seed) - 0.5) * gap * 0.5;
+    float dash = smoothstep(0.3, 0.5, noise(vec2(r.x / (12.0 + 12.0 * hash(vec2(row, seed))), row * 1.7 + seed)));
+    float press = 0.5 + 0.5 * noise(vec2(r.x / 22.0, row * 3.1 + seed));
+    return stroke(across, w * press) * dash * press;
+  }
+  // the frame in pencil: the a-ha video's look (rotoscoped graphite on paper), drawn more than once. The outlines go
+  // round each shape three times, each pass a little off and lighter (a hand sketching, not a filter); the pencil skips
+  // on the paper's tooth; strokes shade by tone, a light layer in the mid tones, another across it, a third in the
+  // darks, each stroke of its own length and pressure; everything boils at twelve drawings a second (founder,
+  // 2026-12-10: "More sketching and stroking for the drawing stuff")
+  vec3 pencil(vec2 uv) {
+    vec2 px = 1.0 / uRes, sp = uv * uRes / uDpr;
+    float boil = floor(uTime * 12.0);
+    float ink = 0.0;
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k), sc = 14.0 + 9.0 * fk;
+      vec2 wob = (vec2(noise(sp / sc + boil * 3.7 + fk * 7.0), noise(sp / sc + boil * 5.3 + 11.0 + fk * 3.0)) - 0.5) * (1.4 + 1.6 * fk) * px * uDpr;
+      float e = edgeAt(uv + wob, (1.0 + 0.6 * fk) * uDpr);
+      ink = max(ink, smoothstep(0.08 + 0.05 * fk, 0.3 + 0.1 * fk, e) * (1.0 - 0.28 * fk));
+    }
+    ink *= 0.72 + 0.28 * noise(sp * 0.9 + boil);
+    float tone = 1.0 - smoothstep(0.05, 0.75, lum(uv));
+    float jt = boil * 0.37;
+    float h = hatch(sp, 0.95, 5.5, 1.1 + 0.8 * tone, 1.0 + jt) * smoothstep(0.28, 0.5, tone) * 0.55;
+    h = max(h, hatch(sp, -0.55, 5.0, 1.0 + 0.7 * tone, 7.0 + jt) * smoothstep(0.55, 0.75, tone) * 0.7);
+    h = max(h, hatch(sp, 0.2, 4.0, 1.1, 13.0 + jt) * smoothstep(0.8, 0.95, tone) * 0.8);
+    float shade = smoothstep(0.45, 1.0, tone) * 0.18;
+    vec3 paper = vec3(0.965, 0.95, 0.905) * (0.975 + 0.025 * noise(sp * 0.45));
+    vec3 lead = vec3(0.13, 0.13, 0.16);
+    float dark = clamp(max(ink * 0.95, max(h, shade)), 0.0, 1.0);
     return mix(paper, lead, dark);
   }
   void main() {
@@ -176,6 +212,40 @@ export class Portal {
   /** the turn: radians round up, and the time since the last one ended; `hold` pins it (review shots: ?portal=deg) */
   angle = 0;
   hold: number | null = null;
+  /**
+   * The player's hands (founder, 2026-12-10: "touch (including multi finger) to move the frame, to 'zoom' (move in and
+   * out), and tap to flip. If idle long enough it can [roam]"): where they put it (camera space: it stays there in the
+   * room, so someone can walk through it) and the turn they gave it; null while it roams. Kept for PORTAL_TUNE.idle
+   * seconds after the last touch, then let go: it glides back to its person and turns by itself again.
+   */
+  private user: { O: THREE.Vector3; twist: number } | null = null;
+  private touchedAt = -Infinity;
+  private clock = 0;
+  private flips = 0;
+  /** what started the last turn (the debug readout, the touch check) */
+  cause: 'tap' | 'dwell' | 'beat' | '' = '';
+  /** in the player's hands (touched lately) */
+  get held_(): boolean { return !!this.user && this.clock - this.touchedAt < PORTAL_TUNE.idle; }
+  /** put its centre at `O` (camera space; its depth kept within reach) */
+  place(O: THREE.Vector3): void {
+    const T = PORTAL_TUNE, z = Math.min(T.farthest, Math.max(T.nearest, -O.z));
+    const p = O.clone().multiplyScalar(z / Math.max(1e-6, -O.z));
+    if (this.user) this.user.O.copy(p); else this.user = { O: p, twist: this.twisted };
+    this.touchedAt = this.clock;
+  }
+  /** turn it by hand (radians round up, on top of its half turns) */
+  twist(a: number): void {
+    if (!this.user) this.user = { O: this.panel.O.clone(), twist: this.twisted };
+    this.user.twist = a;
+    this.touchedAt = this.clock;
+  }
+  get twisted(): number { return this.user?.twist ?? this.twistLeft; }
+  private twistLeft = 0;
+  /** half round, now (a tap); a second while it turns follows the first */
+  flip(): void {
+    if (this.turning < 0) { this.turning = 0; this.cause = 'tap'; } else this.flips = Math.min(1, this.flips + 1);
+    if (this.user) this.touchedAt = this.clock;
+  }
   private side = 0;
   private held = 0;
   private turning = -1;
@@ -231,28 +301,48 @@ export class Portal {
       const chest = hip.clone().lerp(sh, 0.62);
       const toCam = chest.clone().negate();
       const fwd = toCam.addScaledVector(up, -toCam.dot(up));
-      if (fwd.lengthSq() > 1e-6) this.front.copy(fwd.normalize());
-      O = chest.addScaledVector(this.front, T.gap);
+      O = chest.addScaledVector(fwd.lengthSq() > 1e-6 ? fwd.normalize() : this.front, T.gap);
       const torso = Math.max(0.3, s.len.torso);
       hw = Math.min(T.maxW, Math.max(T.minW, torso * T.width)) / 2;
       hh = hw * (T.height / T.width);
     } else {
-      O = new THREE.Vector3(0, a.ground.h + 1.35, -2.4);
-      this.front.set(0, 0, 1);
+      // no one: it roams the middle of the room, slowly
+      const ph = this.clock / 23;
+      O = new THREE.Vector3(0.55 * Math.sin(ph * 2.1), a.ground.h + 1.35 + 0.12 * Math.sin(ph * 3.3), -2.4 + 0.45 * Math.sin(ph * 1.3));
     }
-    const k = this.placed ? 1 - Math.exp(-dt / T.follow) : 1;
+    this.clock = a.t;
+    const held = this.held_;
+    if (held) O = this.user!.O.clone();
+    else {
+      // roaming, it floats a little where it stands (a thing hung in the air, not pinned)
+      const ph = (this.clock / T.swaySecs) * Math.PI * 2;
+      O.addScaledVector(up, T.sway * Math.sin(ph)).addScaledVector(new THREE.Vector3().crossVectors(up, this.front).normalize(), T.sway * 0.8 * Math.sin(ph * 0.61 + 1));
+      // let go: the hands' turn eases back out
+      if (this.user) { this.twistLeft = this.user.twist; this.user = null; }
+      this.twistLeft *= Math.exp(-dt / 1.2);
+    }
+    const k = this.placed ? 1 - Math.exp(-dt / (held ? T.hand : T.follow)) : 1;
     this.panel.O.lerp(O, k);
-    this.panel.hw += (hw - this.panel.hw) * k; this.panel.hh += (hh - this.panel.hh) * k;
+    // facing the camera from wherever it stands
+    const toCam = this.panel.O.clone().negate();
+    const fwd = toCam.addScaledVector(up, -toCam.dot(up));
+    if (fwd.lengthSq() > 1e-6) this.front.copy(fwd.normalize());
+    const ks = this.placed ? 1 - Math.exp(-dt / T.follow) : 1;
+    this.panel.hw += (hw - this.panel.hw) * ks; this.panel.hh += (hh - this.panel.hh) * ks;
     this.placed = true;
-    // the turn: a dwell, then half round (eased, never a cut); a strong beat turns it sooner
+    // the turn: a dwell, then half round (eased, never a cut); a strong beat turns it sooner; in the player's hands it
+    // turns only when tapped
     this.held += dt;
-    if (this.turning < 0 && (this.held > T.dwell || (this.held > T.dwell / 2 && a.beat > T.beatTurn))) this.turning = 0;
+    if (!held && this.turning < 0 && (this.held > T.dwell || (this.held > T.dwell / 2 && a.beat > T.beatTurn))) { this.turning = 0; this.cause = this.held > T.dwell ? 'dwell' : 'beat'; }
     if (this.turning >= 0) {
       this.turning += dt / T.turn;
-      if (this.turning >= 1) { this.turning = -1; this.side = 1 - this.side; this.held = 0; }
+      if (this.turning >= 1) {
+        this.turning = -1; this.side = 1 - this.side; this.held = 0;
+        if (this.flips > 0) { this.flips--; this.turning = 0; this.cause = 'tap'; }
+      }
     }
     const e = this.turning < 0 ? 0 : this.turning * this.turning * this.turning * (this.turning * (this.turning * 6 - 15) + 10);
-    this.angle = this.hold ?? (this.side + e) * Math.PI;
+    this.angle = this.hold ?? (this.side + e) * Math.PI + this.twisted;
     const N = this.front.clone().applyAxisAngle(up, this.angle);
     this.panel.N.copy(N);
     this.panel.V.copy(up);

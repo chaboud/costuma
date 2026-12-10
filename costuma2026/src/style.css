@@ -11,6 +11,8 @@ html, body { margin: 0; height: 100%; background: #0d0b14; color: var(--ink); ov
 #video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; pointer-events: none; z-index: 0; }
 #stage { z-index: 1; } #overlay { z-index: 2; } #hud { position: relative; z-index: 3; }
 #stage, #overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; }
+/* the picture takes its own gestures (the portal's drag, pinch and twist): no page pan or zoom on it */
+#stage { touch-action: none; }
 #overlay { pointer-events: none; }
 button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 .hidden { display: none !important; }
