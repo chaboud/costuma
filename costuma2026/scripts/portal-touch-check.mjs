@@ -1,14 +1,17 @@
 // The Take On Me portal by hand (ui/portal-touch.ts; founder, 2026-12-10: "touch (including multi finger) to move the
-// frame, to 'zoom' (move in and out), and tap to flip. If idle long enough it can [roam]"): headless Chromium as a
-// phone with touch, the synthetic dancers, party mode on the portal; touches sent through the debugger (real touch
-// points, so the page sees touch pointers). Checks that
+// frame, to 'zoom' (move in and out), and tap to flip. If idle long enough it can [roam]", then "We could do one finger
+// for spin and two for both position and zoom"): headless Chromium as a phone with touch, the synthetic dancers,
+// party mode on the portal; touches sent through the debugger (real touch points, so the page sees touch pointers).
+// Checks that
 //  - a tap turns it half round, and does not change the party's effect;
 //  - a still press beside it spins it on and on (past a whole turn) the way that side was pushed, and let go it coasts
-//    onto a face; a still press on it does not spin it ("swooping continuous rotation.... Static hold off frame could
-//    do that (sort of a logical extension of tap flip)");
-//  - one finger dragged right moves it right, and it stays where it was put;
-//  - two fingers spread bring it nearer, and twisting turns it;
-//  - left alone past the idle time it roams again (out of the hands, turning by itself).
+//    onto a face; a still press on it catches it and does not spin it;
+//  - two fingers spread bring it nearer and their middle moves it, twisting them does not turn it, and the finger
+//    left when one lifts does nothing;
+//  - one finger dragged across it turns it by the finger's move (its half width a quarter turn), without moving it,
+//    and let go slowly it stays at that angle;
+//  - a flick (the same drag in 80 ms) spins it on, and it lands on a face;
+//  - left alone past the idle time it is out of the hands, on a face, roaming again.
 // Exit 1 on a failure.   npm run build && node scripts/portal-touch-check.mjs     (IDLE=s to wait, default 12)
 import { createRequire } from 'node:module';
 import { serveBuild } from './serve.mjs';
@@ -21,14 +24,16 @@ const page = await ctx.newPage();
 page.on('pageerror', (e) => console.log('pageerror', e.message));
 let fails = 0;
 const ok = (c, what) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fails++; };
-await page.goto(`${server.url}index.html?test=1&synth=2&c=skeleton`);
+// (the drawing small: software GL takes seconds over it at its real size, and the panel's idle time is real time)
+await page.goto(`${server.url}index.html?test=1&synth=2&c=skeleton&pencilpx=${process.env.PENCILPX ?? 240}`);
 await page.waitForFunction(() => window.__costuma?.started && window.__costuma.frame > 8, null, { timeout: 240000 });
 await page.evaluate(() => { const c = window.__costuma; c.setScene('party'); c.chooseEffect('portal'); });
 await page.waitForFunction(() => window.__costuma.portal.level > 0.9, null, { timeout: 240000, polling: 500 });
 const cdp = await ctx.newCDPSession(page);
-const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+const touch = (type, points, timestamp) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y, id], i) => ({ x, y, id: id ?? i })), ...(timestamp ? { timestamp } : {}) });
+// (a point is [x, y] or [x, y, id]; on a touchEnd the points are the fingers lifted, none meaning all of them)
 const frames = async (n) => { const f0 = await page.evaluate(() => window.__costuma.frame); await page.waitForFunction((f) => window.__costuma.frame > f, f0 + n - 1, { timeout: 120000, polling: 100 }); };
-const state = () => page.evaluate(() => { const p = window.__costuma.portal, P = p.panel; return { O: P.O.toArray(), angle: p.angle, held: p.held_, effect: window.__costuma.settings.effect, twist: p.twisted, cause: p.cause, theta: p.turn.theta, omega: p.turn.omega, holding: p.turn.holding, busy: p.turn.busy }; });
+const state = () => page.evaluate(() => { const p = window.__costuma.portal, P = p.panel; return { O: P.O.toArray(), angle: p.angle, held: p.held_, handled: p.handled, effect: window.__costuma.settings.effect, cause: p.cause, theta: p.turn.theta, shown: p.turn.shown, omega: p.turn.omega, holding: p.turn.holding, inHand: p.turn.inHand, busy: p.turn.busy, hw: P.hw }; });
 // a point of the room `dx` metres to the camera's right of the panel's centre, on the screen (CSS px), and whether the
 // camera's ray through it meets the panel's frame (the page's own rule: portal.hit)
 const beside = (dx) => page.evaluate((dx) => {
@@ -84,45 +89,113 @@ ok(s1.effect === 'portal', `a tap does not change the party's effect (${s1.effec
   await page.waitForFunction(() => !window.__costuma.portal.turn.busy, null, { timeout: 240000, polling: 200 }).catch(() => {});
   const h1 = await state();
   ok(!h1.busy && Math.abs(Math.sin(h1.theta)) < 1e-6 && h1.theta >= last, `let go, it coasted on and came to rest on a face (${(h1.theta / Math.PI).toFixed(3)} half turns)`);
-  // a still press on it: no spin (it waits to be dragged)
+  // a still press on it: it is caught (in the hand), not spun
   [px, py] = await screenOfPanel();
   await touch('touchStart', [[px, py]]);
   await page.waitForTimeout(900);
   await frames(1);
   const h2 = await state();
   await touch('touchEnd', []);
-  ok(!h2.holding, `a still press on it does not spin it (${h2.holding ? 'spinning' : 'still'})`);
-  await frames(1);
+  ok(!h2.holding && h2.inHand, `a still press on it catches it and does not spin it (${h2.holding ? 'spinning' : h2.inHand ? 'in the hand' : 'untouched'})`);
+  await frames(2);
+  const h3 = await state();
+  ok(!h3.inHand && Math.abs(h3.theta - h2.theta) < 1e-6, `let go, it stays as it was (${(h3.theta / Math.PI).toFixed(3)} half turns)`);
 }
 
-// one finger dragged right: it moves right (the synthetic picture is not mirrored), and stays
-[px, py] = await screenOfPanel();
-s0 = await state();
-await touch('touchStart', [[px, py]]);
-for (let i = 1; i <= 6; i++) { await touch('touchMove', [[px + i * 20, py + i * 5]]); await frames(1); }
-await touch('touchEnd', []);
-await frames(4);
-s1 = await state();
-const [qx] = await screenOfPanel();
-ok(s1.O[0] > s0.O[0] + 0.1 && qx > px + 80, `dragged right 120 px: it moved ${(s1.O[0] - s0.O[0]).toFixed(2)} m, ${(qx - px).toFixed(0)} px on screen`);
-ok(s1.held, 'and it is in the hands (it stays where it was put)');
-
-// two fingers spread: nearer; turned: it turns
+// two fingers: spread, nearer; their middle moved, it moves; twisted, it does not turn
 [px, py] = await screenOfPanel();
 s0 = await state();
 await touch('touchStart', [[px - 40, py], [px + 40, py]]);
-for (let i = 1; i <= 6; i++) { const d = 40 + i * 12, a = i * 0.06; await touch('touchMove', [[px - d * Math.cos(a), py - d * Math.sin(a)], [px + d * Math.cos(a), py + d * Math.sin(a)]]); await frames(1); }
-await touch('touchEnd', []);
-await frames(4);
-s1 = await state();
-ok(-s1.O[2] < -s0.O[2] * 0.8, `fingers spread from 80 to 224 px: nearer (${(-s0.O[2]).toFixed(2)} → ${(-s1.O[2]).toFixed(2)} m)`);
-ok(Math.abs(s1.twist - s0.twist) > 0.2, `and twisted 0.36 rad: it turned (${s0.twist.toFixed(2)} → ${s1.twist.toFixed(2)})`);
-
-// left alone: it roams again
-await page.waitForTimeout(Number(process.env.IDLE ?? 12) * 1000);
+for (let i = 1; i <= 6; i++) { const d = 40 + i * 12, a = i * 0.06, mx = px + i * 8; await touch('touchMove', [[mx - d * Math.cos(a), py - d * Math.sin(a)], [mx + d * Math.cos(a), py + d * Math.sin(a)]]); await frames(1); }
 await frames(3);
 s1 = await state();
-ok(!s1.held, 'left alone past the idle time, it is out of the hands (it roams and turns by itself again)');
+ok(-s1.O[2] < -s0.O[2] * 0.8, `two fingers spread from 80 to 224 px: nearer (${(-s0.O[2]).toFixed(2)} → ${(-s1.O[2]).toFixed(2)} m)`);
+{
+  const [qx] = await screenOfPanel();
+  ok(qx > px + 30 && qx < px + 66, `their middle moved 48 px right: it went with it (${(qx - px).toFixed(0)} px on screen)`);
+}
+ok(Math.abs(s1.theta - s0.theta) < 1e-6 && !s1.inHand, `twisted 0.36 rad: it did not turn (${(s0.theta / Math.PI).toFixed(3)} → ${(s1.theta / Math.PI).toFixed(3)} half turns)`);
+ok(s1.held, 'and it is in the hands (it stays where it was put)');
+// one of the two lifts: the one left does nothing more
+{
+  const mx = px + 48, d = 112, a = 0.36;
+  const left = [mx - d * Math.cos(a), py - d * Math.sin(a), 0], right = [mx + d * Math.cos(a), py + d * Math.sin(a)];
+  await touch('touchEnd', [left]);
+  for (let i = 1; i <= 4; i++) { await touch('touchMove', [[right[0] - i * 25, right[1] - i * 6, 1]]); await frames(1); }
+  await touch('touchEnd', [[right[0] - 100, right[1] - 24, 1]]);
+  const down = await page.evaluate(() => window.__costuma.portal.turn.inHand);
+  ok(!down, 'and no finger is left on it');
+  await frames(3);
+  const s2 = await state();
+  const moved = Math.hypot(s2.O[0] - s1.O[0], s2.O[1] - s1.O[1], s2.O[2] - s1.O[2]);
+  ok(moved < 0.03 && Math.abs(s2.theta - s1.theta) < 1e-6 && !s2.inHand, `the finger left when one lifts, dragged 100 px, neither moves nor turns it (${moved.toFixed(3)} m, ${(s2.theta - s1.theta).toFixed(3)} rad)`);
+}
+
+// what a move of `dx` px across the screen turns it by, by the page's own rule (the panel's depth and half width)
+const turnOfPx = (dx) => page.evaluate((dx) => {
+  const c = window.__costuma, K = c.intrinsics(), cv = c.stage.cover, p = c.portal;
+  return p.turnOf(((cv.mirror ? -dx : dx) / cv.s / K.f) * -p.panel.O.z);
+}, dx);
+
+// one finger dragged right across it: it turns (the synthetic picture is not mirrored: its near side goes right), does
+// not move, and let go slowly stays at that angle
+[px, py] = await screenOfPanel();
+s0 = await state();
+{
+  const step = 14, n = 6;
+  await touch('touchStart', [[px - 40, py]]);
+  for (let i = 1; i <= n; i++) { await touch('touchMove', [[px - 40 + i * step, py + i * 3]]); await frames(1); }
+  // (the move past a tap's wobble takes it in the hand, from where the finger came down: all its travel is the turn)
+  const want = await turnOfPx(step * n);
+  await frames(2);
+  const mid = await state();
+  ok(mid.inHand && mid.cause === 'hand', `one finger dragged across it has it in the hand (${mid.cause || 'none'})`);
+  await page.waitForTimeout(300);
+  await touch('touchEnd', []);
+  await frames(4);
+  s1 = await state();
+  ok(Math.abs(s1.theta - s0.theta - want) < 0.02 && want > 0.3, `dragged ${step * n} px right: it turned ${(s1.theta - s0.theta).toFixed(2)} rad (${want.toFixed(2)} by its rule: half its width, a quarter turn)`);
+  ok(!s1.busy && Math.abs(s1.shown - s1.theta) < 1e-3 && Math.abs(Math.sin(s1.theta)) > 0.2, `let go slowly, it stays at that angle (${(s1.theta / Math.PI).toFixed(3)} half turns, off a face)`);
+  const moved = Math.hypot(s1.O[0] - s0.O[0], s1.O[1] - s0.O[1], s1.O[2] - s0.O[2]);
+  ok(moved < 0.03, `and it did not move (${moved.toFixed(3)} m)`);
+}
+
+// a flick: the same drag in 80 ms, the finger lifted as it moves (the debugger's own event times, so the page's
+// measure of the finger's speed is of these)
+{
+  [px, py] = await screenOfPanel();
+  s0 = await state();
+  const t0 = Date.now() / 1000 + 0.05, step = 16, n = 5;
+  const sends = [touch('touchStart', [[px - 40, py]], t0)];
+  for (let i = 1; i <= n; i++) sends.push(touch('touchMove', [[px - 40 + i * step, py]], t0 + i * 0.016));
+  sends.push(touch('touchEnd', [], t0 + n * 0.016 + 0.004));
+  const want = await turnOfPx(step * n);
+  await Promise.all(sends);
+  await frames(1);
+  const f1 = await state();
+  ok(f1.cause === 'hand' && !f1.inHand && f1.busy, `a flick (${step * n} px in ${n * 16} ms) leaves it turning (${f1.busy ? 'turning' : 'at rest'}, ${f1.omega.toFixed(1)} rad/s now; the finger's ${(want / (n * 0.016 + 0.004)).toFixed(1)} rad/s)`);
+  await page.waitForFunction(() => !window.__costuma.portal.turn.busy, null, { timeout: 240000, polling: 200 }).catch(() => {});
+  const f2 = await state();
+  ok(!f2.busy && Math.abs(Math.sin(f2.theta)) < 1e-6 && f2.theta > s0.theta + want + 0.3, `it spun on and came to rest on a face (${(s0.theta / Math.PI).toFixed(3)} → ${(f2.theta / Math.PI).toFixed(3)} half turns)`);
+}
+
+// turned off a face again and left alone: it goes out of the hands, to its nearest face, and roams
+{
+  [px, py] = await screenOfPanel();
+  await touch('touchStart', [[px - 30, py]]);
+  for (let i = 1; i <= 4; i++) { await touch('touchMove', [[px - 30 + i * 12, py]]); await frames(1); }
+  await page.waitForTimeout(300);
+  await touch('touchEnd', []);
+  await frames(2);
+  const a = await state();
+  ok(a.handled && Math.abs(Math.sin(a.theta)) > 0.1, `turned off a face (${(a.theta / Math.PI).toFixed(3)} half turns), it waits in the hands`);
+}
+await page.waitForTimeout(Number(process.env.IDLE ?? 12) * 1000);
+await frames(3);
+await page.waitForFunction(() => !window.__costuma.portal.turn.busy, null, { timeout: 240000, polling: 200 }).catch(() => {});
+s1 = await state();
+ok(!s1.held && !s1.handled, 'left alone past the idle time, it is out of the hands (it roams and turns by itself again)');
+ok(Math.abs(Math.sin(s1.theta)) < 1e-6, `and it has turned to a face (${(s1.theta / Math.PI).toFixed(3)} half turns)`);
 console.log(fails ? `${fails} failed` : 'all ok');
 await browser.close();
 await server.close();

@@ -23,6 +23,7 @@ import type { Ground } from '../pose/ground';
 import type { Intrinsics } from '../pose/solve';
 import { L } from '../pose/landmarks';
 import { Turn, TURN_TUNE } from './turn';
+import { Pencil, PENCIL_TUNE } from './pencil';
 
 export const PORTAL_TUNE = {
   /** metres the panel stands in front of the chest, toward the camera (a hand reaches through; the body stays behind) */
@@ -95,7 +96,9 @@ const QUAD_VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   precision highp float;
   varying vec2 vUv;
-  uniform sampler2D uFrame, uMask, uDepth;
+  uniform sampler2D uFrame, uMask, uDepth, uPencil;
+  uniform vec3 uPaper;
+  uniform float uFps, uAll;
   uniform vec4 uOn, uCrop, uK; // uK: f, cx, cy (video px), and the video's width
   uniform float uMirror, uVH, uTime, uDpr, uLevel, uFrameOn;
   uniform vec2 uRes;
@@ -106,62 +109,17 @@ const FRAG = /* glsl */ `
     return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
   float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
   float roundRect(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
-  float lum(vec2 uv) { return luma(texture2D(uFrame, uv).rgb); }
-  // a stroke of width w (pixels) at distance s (pixels) from its line, antialiased
-  float stroke(float s, float w) { return 1.0 - smoothstep(w * 0.5 - 0.6, w * 0.5 + 0.6, abs(s)); }
-  // an edge's strength at q, read r pixels out (a Sobel on the luma)
-  float edgeAt(vec2 q, float r) {
-    vec2 o = r / uRes;
-    float tl = lum(q + vec2(-o.x, o.y)), tc = lum(q + vec2(0.0, o.y)), tr = lum(q + o);
-    float ml = lum(q - vec2(o.x, 0.0)), mr = lum(q + vec2(o.x, 0.0));
-    float bl = lum(q - o), bc = lum(q - vec2(0.0, o.y)), br = lum(q + vec2(o.x, -o.y));
-    float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl), gy = (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br);
-    return length(vec2(gx, gy));
-  }
-  // a layer of hatching: patches of parallel strokes gap (CSS) pixels apart near angle ang, each patch at its own
-  // angle (a hand lays strokes in patches; an angle that wandered over the page curled them into wood grain), the
-  // patches' edges irregular; each stroke broken into dashes of its own length and pressure, a little off its row
-  float hatch(vec2 sp, float ang, float gap, float w, float seed) {
-    float P = 44.0;
-    vec2 cell = floor((sp + (vec2(noise(sp / 31.0 + seed), noise(sp / 29.0 + seed + 5.0)) - 0.5) * 26.0) / P);
-    ang += (hash(cell + seed) - 0.5) * 0.55;
-    vec2 o = sp - (cell + 0.5) * P;
-    float c = cos(ang), s = sin(ang);
-    vec2 r = vec2(c * o.x + s * o.y, -s * o.x + c * o.y);
-    r.y += hash(cell + seed * 1.37) * gap;
-    seed += dot(cell, vec2(3.1, 7.7));
-    float row = floor(r.y / gap);
-    float across = r.y - (row + 0.5) * gap + (noise(vec2(r.x / 30.0, row) + seed) - 0.5) * gap * 0.5;
-    float dash = smoothstep(0.3, 0.5, noise(vec2(r.x / (12.0 + 12.0 * hash(vec2(row, seed))), row * 1.7 + seed)));
-    float press = 0.5 + 0.5 * noise(vec2(r.x / 22.0, row * 3.1 + seed));
-    return stroke(across, w * press) * dash * press;
-  }
-  // the frame in pencil: the a-ha video's look (rotoscoped graphite on paper), drawn more than once. The outlines go
-  // round each shape three times, each pass a little off and lighter (a hand sketching, not a filter); the pencil skips
-  // on the paper's tooth; strokes shade by tone, a light layer in the mid tones, another across it, a third in the
-  // darks, each stroke of its own length and pressure; everything boils at twelve drawings a second (founder,
-  // 2026-12-10: "More sketching and stroking for the drawing stuff")
+  // the frame in pencil: the drawing made of it some moments ago (render/pencil.ts: a drawing is held, as film
+  // animation holds one; the drawn world moves at the drawings' rate, the real one at the camera's), with the paper's
+  // tooth at the screen's own sharpness: the drawing is softer than the screen, and light marks skip on the tooth
   vec3 pencil(vec2 uv) {
-    vec2 px = 1.0 / uRes, sp = uv * uRes / uDpr;
-    float boil = floor(uTime * 12.0);
-    float ink = 0.0;
-    for (int k = 0; k < 3; k++) {
-      float fk = float(k), sc = 14.0 + 9.0 * fk;
-      vec2 wob = (vec2(noise(sp / sc + boil * 3.7 + fk * 7.0), noise(sp / sc + boil * 5.3 + 11.0 + fk * 3.0)) - 0.5) * (1.4 + 1.6 * fk) * px * uDpr;
-      float e = edgeAt(uv + wob, (1.0 + 0.6 * fk) * uDpr);
-      ink = max(ink, smoothstep(0.08 + 0.05 * fk, 0.3 + 0.1 * fk, e) * (1.0 - 0.28 * fk));
-    }
-    ink *= 0.72 + 0.28 * noise(sp * 0.9 + boil);
-    float tone = 1.0 - smoothstep(0.05, 0.75, lum(uv));
-    float jt = boil * 0.37;
-    float h = hatch(sp, 0.95, 5.5, 1.1 + 0.8 * tone, 1.0 + jt) * smoothstep(0.28, 0.5, tone) * 0.55;
-    h = max(h, hatch(sp, -0.55, 5.0, 1.0 + 0.7 * tone, 7.0 + jt) * smoothstep(0.55, 0.75, tone) * 0.7);
-    h = max(h, hatch(sp, 0.2, 4.0, 1.1, 13.0 + jt) * smoothstep(0.8, 0.95, tone) * 0.8);
-    float shade = smoothstep(0.45, 1.0, tone) * 0.18;
-    vec3 paper = vec3(0.965, 0.95, 0.905) * (0.975 + 0.025 * noise(sp * 0.45));
-    vec3 lead = vec3(0.13, 0.13, 0.16);
-    float dark = clamp(max(ink * 0.95, max(h, shade)), 0.0, 1.0);
-    return mix(paper, lead, dark);
+    vec2 sp = uv * uRes / uDpr;
+    float boil = floor(uTime * uFps);
+    vec3 c = texture2D(uPencil, uv).rgb;
+    float mark = clamp(1.0 - luma(c) / luma(uPaper), 0.0, 1.0);
+    float tooth = noise(sp * 1.25 + boil * 1.7) * noise(sp * 0.6 + boil * 0.9 + 17.0);
+    c = mix(c, uPaper, (1.0 - smoothstep(0.05, 0.45, tooth)) * 0.5 * (1.0 - 0.7 * mark));
+    return c * (0.97 + 0.03 * noise(sp * 0.45 + 31.0));
   }
   void main() {
     vec2 uv = vUv;
@@ -186,10 +144,10 @@ const FRAG = /* glsl */ `
     float thrP = smoothstep(-0.03, 0.03, dep.r - t), thrR = smoothstep(-0.03, 0.03, dep.g - t);
     float through = inside * mix(thrR, thrP, person);
     float camBack = step(0.0, dot(uN, uO)); // the camera behind the panel's front: its world is the drawn one
-    float drawn = mix(through, 1.0 - through, camBack) * uLevel;
+    float drawn = max(mix(through, 1.0 - through, camBack), uAll) * uLevel;
     vec3 c = drawn > 0.001 ? mix(real, pencil(uv), drawn) : real;
     // the panel's frame: paper with an inked edge each side, where nothing stands in front of it
-    if (t > 0.0 && uFrameOn > 0.5) {
+    if (t > 0.0 && uFrameOn > 0.5 && uAll < 0.5) {
       float band = uSize.w;
       float inFrame = (1.0 - smoothstep(-aa, aa, -sd)) * (1.0 - smoothstep(band - aa, band + aa, sd));
       float front = mix(smoothstep(-0.04, 0.0, dep.g - t), smoothstep(-0.04, 0.0, dep.r - t), person);
@@ -214,44 +172,55 @@ export class Portal {
   /** asked for (party mode, the portal chosen) */
   on = false;
   readonly panel: Panel = { O: new THREE.Vector3(0, -0.1, -2.2), N: new THREE.Vector3(0, 0, 1), U: new THREE.Vector3(1, 0, 0), V: new THREE.Vector3(0, 1, 0), hw: 0.4, hh: 0.55, r: PORTAL_TUNE.radius, band: PORTAL_TUNE.band };
-  /** the turn: radians round up (the turn's own angle and the hands' twist); `hold` pins it (review shots:
-   *  ?portal=deg) */
+  /** the turn: radians round up; `hold` pins it (review shots: ?portal=deg) */
   angle = 0;
   hold: number | null = null;
   /** how it turns: flips, swoops, a held spin, the coast to a face (render/turn.ts) */
   readonly turn = new Turn();
+  /** the drawn world's drawings (render/pencil.ts) */
+  readonly pencil: Pencil;
+  /** the whole picture drawn, no panel (review shots and the pencil's check: ?pencil=all) */
+  all = false;
   /**
    * The player's hands (founder, 2026-12-10: "touch (including multi finger) to move the frame, to 'zoom' (move in and
-   * out), and tap to flip. If idle long enough it can [roam]"): where they put it (camera space: it stays there in the
-   * room, so someone can walk through it) and the turn they gave it; null while it roams. Kept for PORTAL_TUNE.idle
-   * seconds after the last touch, then let go: it glides back to its person and turns by itself again.
+   * out), and tap to flip. If idle long enough it can [roam]"; then: "one finger for spin and two for both position
+   * and zoom"). Where two fingers put it (camera space: it stays there in the room, so someone can walk through it);
+   * null while it roams. The turn one finger gave it is the turn's own (render/turn.ts): left at an angle, it stays at
+   * it. Both are kept for PORTAL_TUNE.idle seconds after the last touch, then let go: it glides back to its person,
+   * turns to its nearest face and turns by itself again.
    */
-  private user: { O: THREE.Vector3; twist: number } | null = null;
+  private user: { O: THREE.Vector3 } | null = null;
   private touchedAt = -Infinity;
   private clock = 0;
   /** what started the last turn (the debug readout, the touch check) */
   get cause(): Turn['cause'] { return this.turn.cause; }
-  /** in the player's hands (touched lately) */
-  get held_(): boolean { return !!this.user && this.clock - this.touchedAt < PORTAL_TUNE.idle; }
+  /** touched lately: its own turns wait */
+  get handled(): boolean { return this.clock - this.touchedAt < PORTAL_TUNE.idle; }
+  /** put somewhere by the player, and touched lately: it stays there */
+  get held_(): boolean { return !!this.user && this.handled; }
   /** put its centre at `O` (camera space; its depth kept within reach) */
   place(O: THREE.Vector3): void {
     const T = PORTAL_TUNE, z = Math.min(T.farthest, Math.max(T.nearest, -O.z));
     const p = O.clone().multiplyScalar(z / Math.max(1e-6, -O.z));
-    if (this.user) this.user.O.copy(p); else this.user = { O: p, twist: this.twisted };
+    if (this.user) this.user.O.copy(p); else this.user = { O: p };
     this.touchedAt = this.clock;
   }
-  /** turn it by hand (radians round up, on top of its half turns) */
-  twist(a: number): void {
-    if (!this.user) this.user = { O: this.panel.O.clone(), twist: this.twisted };
-    this.user.twist = a;
-    this.touchedAt = this.clock;
-  }
-  get twisted(): number { return this.user?.twist ?? this.twistLeft; }
-  private twistLeft = 0;
+  /** a finger still on the picture, doing nothing to it: in the hands, it stays in them */
+  keep(): void { if (this.handled) this.touchedAt = this.clock; }
+  /** taken in the hand (a still press on it, a drag's start): whatever turn it was making stops where it is */
+  grab(): void { this.turn.grab(); this.touchedAt = this.clock; }
+  /** turned by the hand: radians round up since the last call (the side nearest the camera goes to the camera's right) */
+  turnBy(d: number): void { this.turn.turnBy(d); this.touchedAt = this.clock; }
+  /** out of the hand: it stays as it was left, or with a flick (`speed`: the finger's, rad/s) spins on and lands;
+   *  `still`: it stays */
+  letGo(still = false, speed?: number): void { this.turn.letGo(still, speed); this.touchedAt = this.clock; }
+  /** radians a finger's move of `dx` metres across it, at its depth, turns it: its half width is a quarter turn, so a
+   *  finger drawn from one edge to the other turns it over */
+  turnOf(dx: number): number { return ((Math.PI / 2) * dx) / Math.max(0.05, this.panel.hw); }
   /** half round, now (a tap); a second while it turns follows the first; during a spin's coast it carries it on */
   flip(): void {
     this.turn.flip('tap');
-    if (this.user) this.touchedAt = this.clock;
+    if (this.handled) this.touchedAt = this.clock;
   }
   /**
    * A still press beside it (founder, 2026-12-10: "Static hold off frame could do that (sort of a logical extension
@@ -260,7 +229,7 @@ export class Portal {
    */
   spin(sign: number): void {
     this.turn.hold(sign);
-    if (this.user) this.touchedAt = this.clock;
+    if (this.handled) this.touchedAt = this.clock;
   }
   spinEnd(): void { this.turn.release(); }
   /** which side of it a point of the room is on, as the camera sees it (+1: its right); the way a press there spins it */
@@ -294,6 +263,7 @@ export class Portal {
 
   constructor(shared: { uCrop: THREE.IUniform; uMirror: THREE.IUniform }, mask: { uMask: THREE.IUniform; uOn: THREE.IUniform }) {
     this.depthTex = new THREE.DataTexture(this.depthData, 1, 1, THREE.RGFormat, THREE.HalfFloatType);
+    this.pencil = new Pencil(shared, mask);
     this.material = new THREE.ShaderMaterial({
       vertexShader: QUAD_VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false, toneMapped: false,
       uniforms: {
@@ -302,6 +272,7 @@ export class Portal {
         uTime: { value: 0 }, uDpr: { value: 1 }, uLevel: { value: 0 }, uFrameOn: { value: 1 }, uRes: { value: new THREE.Vector2(1, 1) },
         uO: { value: this.panel.O }, uN: { value: this.panel.N }, uU: { value: this.panel.U }, uV: { value: this.panel.V },
         uSize: { value: new THREE.Vector4() },
+        uPencil: { value: null }, uPaper: { value: new THREE.Vector3().fromArray(PENCIL_TUNE.paper) }, uFps: { value: PENCIL_TUNE.fps }, uAll: { value: 0 },
       },
     });
     this.quad.material = this.material;
@@ -352,9 +323,7 @@ export class Portal {
       // curve from 0 to 0; the follow below glides after it)
       const arc = this.turn.arc;
       O.addScaledVector(this.across, T.arcSide * arc).addScaledVector(this.front, T.arcNear * Math.abs(arc)).addScaledVector(up, T.arcUp * Math.abs(arc));
-      // let go: the hands' turn eases back out
-      if (this.user) { this.twistLeft = this.user.twist; this.user = null; }
-      this.twistLeft *= Math.exp(-dt / 1.2);
+      this.user = null;
     }
     const k = this.placed ? 1 - Math.exp(-dt / (held ? T.hand : T.follow)) : 1;
     this.panel.O.lerp(O, k);
@@ -368,11 +337,14 @@ export class Portal {
     this.placed = true;
     // the turn (render/turn.ts): a dwell, then half round, and every third time a swoop (one and a half turns, or two
     // and a half on a strong beat and every other time; one way, then the other); a strong beat turns it sooner. In
-    // the player's hands it turns only when tapped or spun, and a spin held keeps it in the hands.
+    // the player's hands it turns only as they turn it (a tap, a drag, a spin), and stays at whatever angle it was
+    // left; a finger on it, or a spin held, keeps it in the hands. Left alone, it first turns to its nearest face.
     const turn = this.turn;
-    if (turn.holding && this.user) this.touchedAt = this.clock;
+    if (turn.inHand || (turn.holding && this.handled)) this.touchedAt = this.clock;
+    const handled = this.handled;
+    if (!handled && this.hold === null) turn.settle();
     if (turn.busy) this.dwelt = 0; else this.dwelt += dt;
-    if (!held && !turn.busy && this.hold === null && (this.dwelt > T.dwell || (this.dwelt > T.dwell / 2 && a.beat > T.beatTurn))) {
+    if (!handled && !turn.busy && this.hold === null && (this.dwelt > T.dwell || (this.dwelt > T.dwell / 2 && a.beat > T.beatTurn))) {
       turn.made++;
       if (turn.made % TURN_TUNE.swoopEvery === 0) {
         const nth = turn.made / TURN_TUNE.swoopEvery;
@@ -380,7 +352,7 @@ export class Portal {
       } else turn.flip(this.dwelt > T.dwell ? 'dwell' : 'beat');
     }
     turn.step(dt);
-    this.angle = this.hold ?? turn.theta + this.twisted;
+    this.angle = this.hold ?? turn.shown;
     // it banks as it spins: the axis it turns about leans over, about the line to the camera (up stays square to
     // that line, so across, up and front stay square to each other whatever the lean)
     const axis = this.hold === null ? up.clone().applyAxisAngle(this.front, turn.lean) : up;
@@ -475,6 +447,11 @@ export class Portal {
     }
     renderer.copyFramebufferToTexture(this.copy);
     const u = this.material.uniforms;
+    // the drawing of this frame, if one is due (a few a second: between them the last is held)
+    this.pencil.update(renderer, this.copy, this.clock, size.x, size.y);
+    u.uPencil!.value = this.pencil.texture;
+    u.uFps!.value = this.pencil.fps;
+    u.uAll!.value = this.all ? 1 : 0;
     (u.uRes!.value as THREE.Vector2).copy(size);
     u.uDpr!.value = renderer.getPixelRatio();
     const auto = renderer.autoClear;

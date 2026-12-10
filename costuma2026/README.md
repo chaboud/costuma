@@ -435,19 +435,37 @@ in `src/main.ts`.
   drawn too, at their wearer's or the room's depth); `behindPanel` is the same
   rule in TypeScript, and `tests/portal.test.ts` holds it (facing, turned,
   edge on; a hand reached out is in front of the panel, one at the side
-  behind it). `?portal=<deg>` holds the turn for review shots. By hand
-  (`src/ui/portal-touch.ts`; founder, 2026-12-10: "touch (including multi
-  finger) to move the frame, to 'zoom' (move in and out), and tap to flip"):
-  one finger drags it (it stays under the finger at its depth), two fingers
-  pinch it nearer or further (0.45–6 m), move it by their middle and turn it
-  by their twist, a tap turns it half round; taps on the picture are the
-  portal's in this mode (no costume or effect change). Put somewhere, it stays
-  there in the room (someone can walk through it) and turns only when tapped;
-  left alone 10 s it roams again: back to its person over a second, turning by
-  itself, floating a little (with no one, it drifts round the middle of the
-  room). A tap is timed by the events' own stamps (a slow frame between them is
-  not a long press). `scripts/portal-touch-check.mjs` checks every gesture
-  with touch points through the debugger. How it turns (`src/render/turn.ts`;
+  behind it). `?portal=<deg>` holds the turn for review shots. By hand (`src/ui/portal-touch.ts`; founder, 2026-12-10: "touch (including
+  multi finger) to move the frame, to 'zoom' (move in and out), and tap to
+  flip", then: "We could do one finger for spin and two for both position and
+  zoom. Now that I think about it. Probably more natural."). One finger turns
+  it: dragged across the picture, the side of it nearest the camera goes with
+  the finger, its half width a quarter turn (a finger drawn from one edge to
+  the other turns it over). Let go slowly it stays at the angle it was left;
+  let go moving (a flick: over 1.6 rad/s, the finger's own speed over its last
+  100 ms by the events' stamps, 14 rad/s at most) it spins on, coasts and
+  lands on a face. Two fingers place it: their middle moves it at its depth
+  and their pinch brings it nearer or sends it further (0.45–6 m); they do not
+  turn it, and the finger left when one of them lifts does nothing. A tap
+  turns it half round (left at an angle, it keeps that angle on its other
+  side); a still press on it catches it, whatever turn it was making; taps on
+  the picture are the portal's in this mode (no costume or effect change).
+  With a mouse a drag turns it, a drag with shift held moves it, the wheel
+  brings it nearer or sends it further. Put somewhere, it stays there in the
+  room (someone can walk through it); touched, it makes no turn of its own;
+  left alone 10 s it roams again: back to its person over a second, round to
+  its nearest face in 0.9 s, turning by itself, floating a little (with no
+  one, it drifts round the middle of the room). A hand is the one thing that
+  can change the turn's speed in an instant (a finger stops dead, a flick is
+  over in two frames), so from the moment it is taken until it rests what is
+  drawn follows the angle a 50 ms glide behind: caught mid-turn it runs on by
+  its speed times the glide and stops, flicked it gathers the finger's speed
+  over a few frames. A tap is timed by the events' own stamps (a slow frame
+  between them is not a long press). `scripts/portal-touch-check.mjs` checks
+  every gesture with touch points through the debugger (24 checks: the tap,
+  the wind-up and its landing, the catch, the two-finger move and pinch and
+  that a twist of them turns nothing, the turn by the page's own rule, the
+  angle kept, a flick's landing, the idle return to a face). How it turns (`src/render/turn.ts`;
   founder, 2026-12-10: "I think the key in the music video is eventually
   rotation. Like, swooping continuous rotation.... so some injection of that
   would be cool. Static hold off frame could do that (sort of a logical
@@ -465,21 +483,69 @@ in `src/main.ts`.
   the next face ahead; a tap while it coasts carries it a half turn further.
   Every move starts from the speed it is at (a cubic from the angle and speed
   it has to a face at rest), so nothing jumps: `tests/turn.test.ts` holds the
-  landings, the speed's continuity and that it never turns back, and
-  `tests/portal.test.ts` that across, up and front stay square through a
-  banked swoop. A press whose release never comes (the page hidden, the window
-  left) lets go. Not seen on a phone: whether a press beside it is easy to
-  find when it stands near and fills the screen (the pinch brings it as near
-  as 0.45 m), and whether the swoop's speeds read as swooping or as hurried.
-  The pencil (same day: "More
-  sketching and stroking"): outlines drawn three times, each pass a little off
-  and lighter, skipping on the paper's tooth; hatching in patches of straight
-  strokes, each patch at its own angle (one angle wandering over the page
-  curled them into wood grain), three layers by tone, each stroke of its own
-  length and pressure; all of it boiling at twelve drawings a second. Checked headless
-  on synthetic dancers and the yoga photo, facing and turned; not seen with a
-  real hand through it, nor on a phone (its cost: a full-screen copy and pass,
-  and a depth grid on the CPU each frame).
+  landings, the speed's continuity (a frame's change of the drawn speed
+  through a flick, a catch and a coast), the angle kept after a slow release
+  and that it never turns back, and `tests/portal.test.ts` that across, up and
+  front stay square through a banked swoop and that a panel turned by hand
+  waits out the idle time, then goes to its nearest face. A press whose
+  release never comes (the page hidden, the window left) lets go. Not seen on
+  a phone: whether a quarter turn for half its width is the right gearing when
+  it stands near and fills the screen (the pinch brings it as near as 0.45 m)
+  or far and small, whether a flick's threshold is too eager (any release
+  while the finger still moves sends it on to a face), whether a press beside
+  it is easy to find, and whether the swoop's speeds read as swooping or as
+  hurried.
+  The pencil (`src/render/pencil.ts`; same day: "More sketching and stroking",
+  then: "Go do a deeper analysis of the pencil sketch style to get the more
+  swooping lines and stylized shading variation of the a ha music video. Also,
+  it can run at a lower frame rate... the 80s music video wasn't full rate, if
+  memory serves."). What the video's drawing is made of was measured on its
+  stills (four of YouTube's thumbnails of the official upload, 1280×720 with a
+  960×720 picture; kept out of the repo): the paper is not white but a
+  lavender grey (rgb 149, 156, 185 in one, 136, 141, 160 in another); the
+  darkest marks are 0.47 of the paper's luma, never black; marks darker than a
+  fifth of the way from paper to darkest cover 8.7 % of a drawn frame and 25.8
+  % of a busy one (darker than two fifths: 4.3 % and 16.2 %); a mark is 5 px
+  across at the median (9 in the busy frame, 19 at the ninetieth percentile);
+  hair is hatched in straight parallel strokes 62° from level and about 7 px
+  apart, covering 41 % of it; a lapel's strokes run along its form; a wall has
+  1 % of marks. So the drawn world is a line drawing made in six passes at the
+  picture's CSS size (1,100 px on its long side at most, `?pencilpx=`): the
+  frame's value (its luma plus warm against cool, so skin against a blue sky
+  has an edge) and that value's gradient; a quarter-size tone for the shade;
+  the gradient smoothed twice into a flow field; a difference of Gaussians
+  taken across the flow at two widths; then the drawing. Lines are gathered
+  along the flow nine steps each way, so one runs on and swoops round a form
+  where a per-pixel edge breaks into dashes; their thresholds are shares of
+  the page's mean gradient (a dim room is still drawn) and texture fades where
+  the flow has no one direction. Shade is strokes, not a screen: units 72 px
+  long and 7.5 apart leaning 62°, in patches of 130 px that each have their
+  own gap, lean and bareness, a stroke's tone read at its middle (so it
+  overshoots an edge, as a hand's does), crossed only in the darkest, with
+  thinner strokes following the form on people, level dashes in a room that
+  has people cut out of it, and a smudge of graphite under the darks; lead on
+  lavender paper, never darker than 0.94 of the way to the lead. It is drawn
+  12 times a second and held (`?pencilfps=`): the frames between show the same
+  drawing, the strokes stand for two drawings, and the real side of the panel
+  keeps the camera's rate. That rate is a choice, not a finding: no source
+  read gives the video's drawings a second (they agree on about 3,000
+  rotoscoped frames over 16 weeks, drawn by Michael Patterson); 12 is
+  animation on twos. `tests/pencil.test.ts` holds the cadence (as many
+  drawings a second as the rate, each held as long as the next, never back);
+  `scripts/pencil-check.mjs` checks in a browser, on the synthetic dancers in
+  costume, that the paper is lavender, the darkest marks 0.43 of it, marks
+  over 0.2 and 0.4 at 9.7 % and 7.0 % of the page, a drawing held pixel for
+  pixel across frames and the next one another picture (9.6 % of pixels
+  changed). Read with the stills' own measure, three test pictures (two frames
+  of people from the video's live action, a beach yoga photo) came out at
+  5.5–9.9 % and 3.3–6.6 %, marks 3.8–6.7 px across, darkest 0.44–0.50 of the
+  paper. `?pencil=all` draws the whole picture, no panel. Not seen with a real
+  hand through it, nor on a phone: what it costs (six passes over about half a
+  megapixel twelve times a second and a full-screen pass each frame, where it
+  was one pass a frame; plus the depth grid on the CPU), whether 12 a second
+  reads as drawn or as stutter beside a camera picture at full rate, and
+  whether a fast arm shows its held drawing lagging the panel's edge, which is
+  cut each frame.
 - **Floor** (`src/pose/ground.ts`): the pyramids stand on a ground plane
   estimated the way phone AR does without depth hardware. Up is the phone's
   gravity (`platform/motion.ts`, iOS asks at Start) when it agrees with the

@@ -11,6 +11,7 @@ import { BONES, L } from './pose/landmarks';
 import { BG_VERT, Stage } from './render/stage';
 import { PRESETS, Party } from './render/party';
 import { Portal } from './render/portal';
+import { PENCIL_TUNE } from './render/pencil';
 import { portalTouch } from './ui/portal-touch';
 import { Beat } from './audio/beat';
 import { MetaLog, zip } from './capture/meta';
@@ -58,6 +59,11 @@ const party = new Party(stage.bgUniforms, BG_VERT);
 const portal = new Portal(stage.bgUniforms, party.maskUniforms());
 stage.post = (r) => portal.post(r);
 if (q.get('portal')) portal.hold = THREE.MathUtils.degToRad(Number(q.get('portal')) || 0);
+// the pencil alone, for review and its check: ?pencil=all draws the whole picture; ?pencilfps= another rate of
+// drawings; ?pencilpx= the drawing's long side (a slow phone's A/B: smaller is cheaper and coarser)
+if (q.get('pencil') === 'all') portal.all = true;
+if (Number(q.get('pencilfps')) > 0) portal.pencil.fps = Math.min(60, Number(q.get('pencilfps')));
+if (Number(q.get('pencilpx')) >= 160) PENCIL_TUNE.long = Math.min(2000, Number(q.get('pencilpx')));
 stage.cloneCast = (wearerId, i) => settings.scene === 'party' && settings.partyCast === 'mix' ? rosterAt(rotationIndex(wearerId) + 1 + i + mixShift) : wearerId;
 const beat = new Beat();
 const motion = new Motion();
@@ -667,7 +673,7 @@ function rayAt(x: number, y: number): THREE.Vector3 | null {
   const vx = c.ox + (c.mirror ? c.cw - cx : cx) / c.s, vy = c.oy + cy / c.s;
   return new THREE.Vector3((vx - K.cx) / K.f, -(vy - K.cy) / K.f, -1);
 }
-portalTouch(canvas, portal, rayAt, portalActive, () => stage.cover.mirror);
+portalTouch(canvas, portal, rayAt, portalActive);
 canvas.addEventListener('click', (e) => {
   if (!started) return;
   if (portalActive()) { swallowTap = false; return; }
@@ -1275,7 +1281,7 @@ function boot(): void {
   scrollablePicker($('picker'));
   requestAnimationFrame(loop);
   const w = window as unknown as { __costuma: unknown };
-  w.__costuma = { stage, tracker, settings, start, choose, party, portal, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, camera, intrinsics };
+  w.__costuma = { stage, tracker, settings, start, choose, party, portal, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, PENCIL_TUNE, camera, intrinsics };
   if (TEST && SYNTH) void start();
 }
 boot();

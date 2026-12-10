@@ -129,6 +129,34 @@ describe('the portal in the room', () => {
     expect(p.angle).toBeLessThan(a0 - 1);
   });
 
+  it('turned by one finger it stays at the angle it was left, turns no more by itself while in the hands, then goes to its nearest face and roams on', () => {
+    const x = setup(undefined), { p } = x, run = runner(x);
+    p.on = true;
+    run(1);
+    // a finger drawn half the panel's half width across it: an eighth of a turn
+    expect(p.turnOf(p.panel.hw)).toBeCloseTo(Math.PI / 2, 6);
+    const whole = p.turnOf(p.panel.hw / 2);
+    for (let i = 0; i < 15; i++) { p.turnBy(whole / 15); run(1 / 30); }
+    expect(p.cause).toBe('hand');
+    run(0.3);
+    p.letGo();
+    run(1);
+    expect(p.angle).toBeCloseTo(Math.PI / 4, 3);
+    expect(p.handled).toBe(true);
+    // not placed: it still follows its person
+    expect(p.held_).toBe(false);
+    // well past a dwell, it has not turned
+    run(PORTAL_TUNE.idle - 2);
+    expect(p.angle).toBeCloseTo(Math.PI / 4, 3);
+    // left alone, it turns to its nearest face (the front it was nearer), then its dwell turns it again
+    run(1.2 + TURN_TUNE.settle);
+    expect(p.handled).toBe(false);
+    expect(p.angle).toBeCloseTo(0, 6);
+    run(PORTAL_TUNE.dwell + TURN_TUNE.flip + 0.3);
+    expect(p.angle).toBeCloseTo(Math.PI, 6);
+    expect(p.cause).toBe('dwell');
+  });
+
   it('knows where a ray meets it: on its frame, beside it, and on which side', () => {
     const x = setup(undefined), { p } = x, run = runner(x);
     p.on = true;
