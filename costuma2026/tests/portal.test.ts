@@ -6,6 +6,7 @@ import { guessIntrinsics } from '../src/pose/solve';
 import { synthPerson } from '../src/pose/synth';
 import { Tracker } from '../src/pose/tracker';
 import { L } from '../src/pose/landmarks';
+import { TURN_TUNE } from '../src/render/turn';
 
 const K = guessIntrinsics(720, 1280);
 const panel = (z: number, turned = 0): Panel => ({
@@ -60,18 +61,84 @@ describe('the portal in the room', () => {
     expect(p.panel.hw).toBeGreaterThanOrEqual(PORTAL_TUNE.minW / 2 - 1e-6);
   });
 
-  it('turns half round after its dwell, and back after the next', () => {
-    const { ground, p, grid, t } = setup(undefined);
-    p.on = true;
+  const runner = (x: ReturnType<typeof setup>) => {
     let time = 0;
-    const run = (s: number) => { for (let i = 0; i < s * 30; i++) p.update({ subject: t, people: [t], ground, K, dt: 1 / 30, t: (time += 1 / 30), beat: 0, grid, room: null }); };
+    return (s: number, each?: () => void) => { for (let i = 0; i < s * 30; i++) { x.p.update({ subject: x.t, people: [x.t], ground: x.ground, K, dt: 1 / 30, t: (time += 1 / 30), beat: 0, grid: x.grid, room: null }); each?.(); } };
+  };
+
+  it('turns half round after its dwell, and back after the next', () => {
+    const x = setup(undefined), { p } = x, run = runner(x);
+    p.on = true;
     run(PORTAL_TUNE.dwell - 0.5);
     expect(p.angle).toBeCloseTo(0, 6);
-    run(0.5 + PORTAL_TUNE.turn + 0.2);
+    run(0.5 + TURN_TUNE.flip + 0.2);
     expect(p.angle).toBeCloseTo(Math.PI, 3);
     expect(p.panel.N.z).toBeLessThan(-0.9);
-    run(PORTAL_TUNE.dwell + PORTAL_TUNE.turn + 0.2);
+    expect(p.cause).toBe('dwell');
+    run(PORTAL_TUNE.dwell + TURN_TUNE.flip + 0.2);
     expect(Math.cos(p.angle)).toBeCloseTo(1, 3);
+  });
+
+  it('every third turn is a swoop: one and a half turns, banked and swept out to the side, square all the way, landing on a face', () => {
+    const x = setup(undefined), { p, ground } = x, run = runner(x);
+    p.on = true;
+    run(2 * (PORTAL_TUNE.dwell + TURN_TUNE.flip) + 0.3);
+    expect(p.angle).toBeCloseTo(2 * Math.PI, 3);
+    const O0 = p.panel.O.clone();
+    let bank = 0, side = 0, skew = 0, fastest = 0, prev = p.angle;
+    run(PORTAL_TUNE.dwell + TURN_TUNE.swoop + 0.3, () => {
+      const P = p.panel;
+      bank = Math.max(bank, Math.acos(Math.min(1, P.V.dot(ground.n))));
+      side = Math.max(side, Math.abs(P.O.x - O0.x));
+      skew = Math.max(skew, Math.abs(P.U.dot(P.V)), Math.abs(P.U.dot(P.N)), Math.abs(P.V.dot(P.N)), Math.abs(P.U.length() - 1), Math.abs(P.N.length() - 1));
+      fastest = Math.max(fastest, Math.abs(p.angle - prev)); prev = p.angle;
+    });
+    expect(p.cause).toBe('swoop');
+    expect(p.angle).toBeCloseTo(5 * Math.PI, 3);
+    expect(p.panel.N.z).toBeLessThan(-0.9);
+    expect(bank).toBeGreaterThan(0.1);
+    expect(side).toBeGreaterThan(0.08);
+    expect(skew).toBeLessThan(1e-6);
+    // continuous: no frame turns it more than a swoop's top speed allows (1.5 × its mean)
+    expect(fastest).toBeLessThan((1.6 * 3 * Math.PI / TURN_TUNE.swoop) / 30);
+    // and it has come back to where it stands, upright
+    run(1.5);
+    expect(p.panel.V.dot(ground.n)).toBeGreaterThan(0.9995);
+    expect(Math.abs(p.panel.O.x - O0.x)).toBeLessThan(0.08);
+  });
+
+  it('spun by a still press it turns on and on, makes no turn of its own meanwhile, and let go lands on a face', () => {
+    const x = setup(undefined), { p } = x, run = runner(x);
+    p.on = true;
+    run(1);
+    p.place(p.panel.O.clone());
+    p.spin(1);
+    run(3);
+    expect(p.angle).toBeGreaterThan(2 * Math.PI);
+    expect(p.cause).toBe('hold');
+    expect(p.held_).toBe(true);
+    p.spinEnd();
+    run(8);
+    // (a face: a whole number of half turns, front or back to the camera from where it stands)
+    expect(Math.abs(Math.sin(p.angle))).toBeLessThan(1e-6);
+    expect(Math.abs(p.panel.N.z)).toBeGreaterThan(0.99);
+    expect(p.turn.busy).toBe(false);
+    // the other way
+    const a0 = p.angle;
+    p.spin(-1); run(1.5);
+    expect(p.angle).toBeLessThan(a0 - 1);
+  });
+
+  it('knows where a ray meets it: on its frame, beside it, and on which side', () => {
+    const x = setup(undefined), { p } = x, run = runner(x);
+    p.on = true;
+    run(1);
+    const P = p.panel, ray = (q: THREE.Vector3) => q.clone().multiplyScalar(1 / -q.z);
+    expect(p.hit(ray(P.O))!.out).toBeLessThan(0);
+    const beside = P.O.clone().addScaledVector(P.U, P.hw + P.band + 0.2);
+    expect(p.hit(ray(beside))!.out).toBeGreaterThan(0.1);
+    expect(p.sideOf(beside)).toBe(1);
+    expect(p.sideOf(P.O.clone().addScaledVector(P.U, -0.5))).toBe(-1);
   });
 
   it('a hand reached out to the camera is nearer than the panel; a hand down by the side is behind it', () => {

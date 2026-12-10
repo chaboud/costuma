@@ -421,7 +421,7 @@ in `src/main.ts`.
   stands 0.32 m in front of the nearest person's chest, upright on the floor's
   up, sized to their torso, following them over a second (a reach or a lean
   goes through it; walking, it comes along); every 4.2 s (sooner on a strong
-  beat) it turns half round. Its plane parts two worlds: in front the room as
+  beat) it turns (below). Its plane parts two worlds: in front the room as
   the camera sees it, behind it the same room in pencil (outlines, graphite
   shade, strokes in the darks, the lines boiling at 12 drawings a second).
   What is seen through the panel and lies behind its plane is drawn in the
@@ -447,7 +447,31 @@ in `src/main.ts`.
   itself, floating a little (with no one, it drifts round the middle of the
   room). A tap is timed by the events' own stamps (a slow frame between them is
   not a long press). `scripts/portal-touch-check.mjs` checks every gesture
-  with touch points through the debugger. The pencil (same day: "More
+  with touch points through the debugger. How it turns (`src/render/turn.ts`;
+  founder, 2026-12-10: "I think the key in the music video is eventually
+  rotation. Like, swooping continuous rotation.... so some injection of that
+  would be cool. Static hold off frame could do that (sort of a logical
+  extension of tap flip)"): the turn is an angle with a speed, not steps. By
+  itself it flips half round twice, then every third time swoops: one and a
+  half turns in 3.3 s (two and a half in 4.4 s on a strong beat and every
+  other swoop; one way, then the other), the axis it turns about banking up to
+  17° and the panel sweeping out 0.3 m to the side, toward the camera and up,
+  and back. A still press beside it (off its frame, past a tap's 320 ms) spins
+  it for as long as it is held, the way that side was pushed (its right edge
+  away for a press on its right), up 5 rad/s each second to 10 rad/s (1.6
+  turns a second: the two worlds change places twice a turn, and faster is a
+  strobe); slid across to its other side the finger pushes the other way. Let
+  go, it coasts (its speed falling by e in 1.5 s) and under 3.2 rad/s lands on
+  the next face ahead; a tap while it coasts carries it a half turn further.
+  Every move starts from the speed it is at (a cubic from the angle and speed
+  it has to a face at rest), so nothing jumps: `tests/turn.test.ts` holds the
+  landings, the speed's continuity and that it never turns back, and
+  `tests/portal.test.ts` that across, up and front stay square through a
+  banked swoop. A press whose release never comes (the page hidden, the window
+  left) lets go. Not seen on a phone: whether a press beside it is easy to
+  find when it stands near and fills the screen (the pinch brings it as near
+  as 0.45 m), and whether the swoop's speeds read as swooping or as hurried.
+  The pencil (same day: "More
   sketching and stroking"): outlines drawn three times, each pass a little off
   and lighter, skipping on the paper's tooth; hatching in patches of straight
   strokes, each patch at its own angle (one angle wandering over the page

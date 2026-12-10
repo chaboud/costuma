@@ -1,7 +1,8 @@
 // The Take On Me portal (party mode; founder, 2026-12-07: "listening to take on me.... let's do the 'real vs sketched'
 // spinning portal as a mode in party mode, complete with depth/plane estimation so people can put a hand through the
 // portal"). A comic panel stands in the room between the camera and the nearest person, upright on the floor's up
-// (pose/ground.ts), and every few seconds turns half round. Its plane parts two worlds: in front of it the room as the
+// (pose/ground.ts), and every few seconds turns: half round, or (every third time) a swoop of one and a half turns or
+// two and a half, banking as it goes; held by a still press beside it, it spins (render/turn.ts). Its plane parts two worlds: in front of it the room as the
 // camera sees it, behind it the same room in pencil — the a-ha video's comic. What is seen through the panel and lies
 // behind its plane is drawn in the other world; so the person behind it is a drawing, and a hand pushed out through it
 // comes out real (and, turned round, a drawn room with the real one inside the frame). That needs each pixel's depth:
@@ -21,6 +22,7 @@ import type { Track } from '../pose/tracker';
 import type { Ground } from '../pose/ground';
 import type { Intrinsics } from '../pose/solve';
 import { L } from '../pose/landmarks';
+import { Turn, TURN_TUNE } from './turn';
 
 export const PORTAL_TUNE = {
   /** metres the panel stands in front of the chest, toward the camera (a hand reaches through; the body stays behind) */
@@ -31,8 +33,11 @@ export const PORTAL_TUNE = {
   band: 0.055, radius: 0.07,
   /** seconds the panel takes to follow its person (a reach or a lean goes through it; walking away, it comes along) */
   follow: 1.1,
-  /** seconds facing one way, then a half turn; a strong beat turns it sooner (from half the dwell) */
-  dwell: 4.2, turn: 1.15, beatTurn: 0.65,
+  /** seconds facing one way, then a turn (render/turn.ts: a half turn, or a swoop); a strong beat turns it sooner
+   *  (from half the dwell) */
+  dwell: 4.2, beatTurn: 0.65,
+  /** a swoop's sweep: metres to the side, toward the camera and up at its middle */
+  arcSide: 0.3, arcNear: 0.28, arcUp: 0.1,
   /** seconds to fade in or out (the mode chosen, or left) */
   fade: 0.45,
   /** seconds untouched before it roams again (follows its person and turns by itself), and how closely it keeps under
@@ -209,9 +214,12 @@ export class Portal {
   /** asked for (party mode, the portal chosen) */
   on = false;
   readonly panel: Panel = { O: new THREE.Vector3(0, -0.1, -2.2), N: new THREE.Vector3(0, 0, 1), U: new THREE.Vector3(1, 0, 0), V: new THREE.Vector3(0, 1, 0), hw: 0.4, hh: 0.55, r: PORTAL_TUNE.radius, band: PORTAL_TUNE.band };
-  /** the turn: radians round up, and the time since the last one ended; `hold` pins it (review shots: ?portal=deg) */
+  /** the turn: radians round up (the turn's own angle and the hands' twist); `hold` pins it (review shots:
+   *  ?portal=deg) */
   angle = 0;
   hold: number | null = null;
+  /** how it turns: flips, swoops, a held spin, the coast to a face (render/turn.ts) */
+  readonly turn = new Turn();
   /**
    * The player's hands (founder, 2026-12-10: "touch (including multi finger) to move the frame, to 'zoom' (move in and
    * out), and tap to flip. If idle long enough it can [roam]"): where they put it (camera space: it stays there in the
@@ -221,9 +229,8 @@ export class Portal {
   private user: { O: THREE.Vector3; twist: number } | null = null;
   private touchedAt = -Infinity;
   private clock = 0;
-  private flips = 0;
   /** what started the last turn (the debug readout, the touch check) */
-  cause: 'tap' | 'dwell' | 'beat' | '' = '';
+  get cause(): Turn['cause'] { return this.turn.cause; }
   /** in the player's hands (touched lately) */
   get held_(): boolean { return !!this.user && this.clock - this.touchedAt < PORTAL_TUNE.idle; }
   /** put its centre at `O` (camera space; its depth kept within reach) */
@@ -241,14 +248,38 @@ export class Portal {
   }
   get twisted(): number { return this.user?.twist ?? this.twistLeft; }
   private twistLeft = 0;
-  /** half round, now (a tap); a second while it turns follows the first */
+  /** half round, now (a tap); a second while it turns follows the first; during a spin's coast it carries it on */
   flip(): void {
-    if (this.turning < 0) { this.turning = 0; this.cause = 'tap'; } else this.flips = Math.min(1, this.flips + 1);
+    this.turn.flip('tap');
     if (this.user) this.touchedAt = this.clock;
   }
-  private side = 0;
-  private held = 0;
-  private turning = -1;
+  /**
+   * A still press beside it (founder, 2026-12-10: "Static hold off frame could do that (sort of a logical extension
+   * of tap flip)"): it spins while pressed, faster the longer, the way that side was pushed (`sign` +1: its right
+   * edge, as the camera sees it, away); `spinEnd` lets it coast down onto a face.
+   */
+  spin(sign: number): void {
+    this.turn.hold(sign);
+    if (this.user) this.touchedAt = this.clock;
+  }
+  spinEnd(): void { this.turn.release(); }
+  /** which side of it a point of the room is on, as the camera sees it (+1: its right); the way a press there spins it */
+  sideOf(p: THREE.Vector3): number {
+    return p.clone().sub(this.panel.O).dot(this.across) >= 0 ? 1 : -1;
+  }
+  /** where the camera's ray `d` (z = −1) meets its plane: metres across and up from its centre, and how far outside
+   *  its frame (negative: on it); null where the ray never meets it */
+  hit(d: THREE.Vector3): { x: number; y: number; out: number } | null {
+    const P = this.panel, den = P.N.dot(d);
+    if (Math.abs(den) < 1e-5) return null;
+    const t = P.N.dot(P.O) / den;
+    if (t <= 0) return null;
+    const q = d.clone().multiplyScalar(t).sub(P.O), x = q.dot(P.U), y = q.dot(P.V);
+    return { x, y, out: roundRect(x, y, P.hw, P.hh, P.r) - P.band };
+  }
+  /** seconds since its last turn ended */
+  private dwelt = 0;
+  private readonly across = new THREE.Vector3(1, 0, 0);
   private placed = false;
   private readonly front = new THREE.Vector3(0, 0, 1);
   private depthData = new Uint16Array(4);
@@ -316,7 +347,11 @@ export class Portal {
     else {
       // roaming, it floats a little where it stands (a thing hung in the air, not pinned)
       const ph = (this.clock / T.swaySecs) * Math.PI * 2;
-      O.addScaledVector(up, T.sway * Math.sin(ph)).addScaledVector(new THREE.Vector3().crossVectors(up, this.front).normalize(), T.sway * 0.8 * Math.sin(ph * 0.61 + 1));
+      O.addScaledVector(up, T.sway * Math.sin(ph)).addScaledVector(this.across, T.sway * 0.8 * Math.sin(ph * 0.61 + 1));
+      // a swoop sweeps it out: to the side it turns toward, nearer the camera and up, and back (the turn's arc is a
+      // curve from 0 to 0; the follow below glides after it)
+      const arc = this.turn.arc;
+      O.addScaledVector(this.across, T.arcSide * arc).addScaledVector(this.front, T.arcNear * Math.abs(arc)).addScaledVector(up, T.arcUp * Math.abs(arc));
       // let go: the hands' turn eases back out
       if (this.user) { this.twistLeft = this.user.twist; this.user = null; }
       this.twistLeft *= Math.exp(-dt / 1.2);
@@ -327,26 +362,32 @@ export class Portal {
     const toCam = this.panel.O.clone().negate();
     const fwd = toCam.addScaledVector(up, -toCam.dot(up));
     if (fwd.lengthSq() > 1e-6) this.front.copy(fwd.normalize());
+    this.across.crossVectors(up, this.front).normalize();
     const ks = this.placed ? 1 - Math.exp(-dt / T.follow) : 1;
     this.panel.hw += (hw - this.panel.hw) * ks; this.panel.hh += (hh - this.panel.hh) * ks;
     this.placed = true;
-    // the turn: a dwell, then half round (eased, never a cut); a strong beat turns it sooner; in the player's hands it
-    // turns only when tapped
-    this.held += dt;
-    if (!held && this.turning < 0 && (this.held > T.dwell || (this.held > T.dwell / 2 && a.beat > T.beatTurn))) { this.turning = 0; this.cause = this.held > T.dwell ? 'dwell' : 'beat'; }
-    if (this.turning >= 0) {
-      this.turning += dt / T.turn;
-      if (this.turning >= 1) {
-        this.turning = -1; this.side = 1 - this.side; this.held = 0;
-        if (this.flips > 0) { this.flips--; this.turning = 0; this.cause = 'tap'; }
-      }
+    // the turn (render/turn.ts): a dwell, then half round, and every third time a swoop (one and a half turns, or two
+    // and a half on a strong beat and every other time; one way, then the other); a strong beat turns it sooner. In
+    // the player's hands it turns only when tapped or spun, and a spin held keeps it in the hands.
+    const turn = this.turn;
+    if (turn.holding && this.user) this.touchedAt = this.clock;
+    if (turn.busy) this.dwelt = 0; else this.dwelt += dt;
+    if (!held && !turn.busy && this.hold === null && (this.dwelt > T.dwell || (this.dwelt > T.dwell / 2 && a.beat > T.beatTurn))) {
+      turn.made++;
+      if (turn.made % TURN_TUNE.swoopEvery === 0) {
+        const nth = turn.made / TURN_TUNE.swoopEvery;
+        turn.swoop(nth % 2 ? 1 : -1, a.beat > T.beatTurn || nth % 2 === 0);
+      } else turn.flip(this.dwelt > T.dwell ? 'dwell' : 'beat');
     }
-    const e = this.turning < 0 ? 0 : this.turning * this.turning * this.turning * (this.turning * (this.turning * 6 - 15) + 10);
-    this.angle = this.hold ?? (this.side + e) * Math.PI + this.twisted;
-    const N = this.front.clone().applyAxisAngle(up, this.angle);
+    turn.step(dt);
+    this.angle = this.hold ?? turn.theta + this.twisted;
+    // it banks as it spins: the axis it turns about leans over, about the line to the camera (up stays square to
+    // that line, so across, up and front stay square to each other whatever the lean)
+    const axis = this.hold === null ? up.clone().applyAxisAngle(this.front, turn.lean) : up;
+    const N = this.front.clone().applyAxisAngle(axis, this.angle);
     this.panel.N.copy(N);
-    this.panel.V.copy(up);
-    this.panel.U.crossVectors(up, N).normalize();
+    this.panel.V.copy(axis);
+    this.panel.U.crossVectors(axis, N).normalize();
     const u = this.material.uniforms;
     (u.uSize!.value as THREE.Vector4).set(this.panel.hw, this.panel.hh, this.panel.r, this.panel.band);
     (u.uK!.value as THREE.Vector4).set(a.K.f, a.K.cx, a.K.cy, a.K.w);
