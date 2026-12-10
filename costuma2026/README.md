@@ -438,34 +438,66 @@ in `src/main.ts`.
   behind it). `?portal=<deg>` holds the turn for review shots. By hand (`src/ui/portal-touch.ts`; founder, 2026-12-10: "touch (including
   multi finger) to move the frame, to 'zoom' (move in and out), and tap to
   flip", then: "We could do one finger for spin and two for both position and
-  zoom. Now that I think about it. Probably more natural."). One finger turns
-  it: dragged across the picture, the side of it nearest the camera goes with
-  the finger, its half width a quarter turn (a finger drawn from one edge to
-  the other turns it over). Let go slowly it stays at the angle it was left;
-  let go moving (a flick: over 1.6 rad/s, the finger's own speed over its last
-  100 ms by the events' stamps, 14 rad/s at most) it spins on, coasts and
-  lands on a face. Two fingers place it: their middle moves it at its depth
-  and their pinch brings it nearer or sends it further (0.45–6 m); they do not
-  turn it, and the finger left when one of them lifts does nothing. A tap
-  turns it half round (left at an angle, it keeps that angle on its other
-  side); a still press on it catches it, whatever turn it was making; taps on
-  the picture are the portal's in this mode (no costume or effect change).
-  With a mouse a drag turns it, a drag with shift held moves it, the wheel
-  brings it nearer or sends it further. Put somewhere, it stays there in the
-  room (someone can walk through it); touched, it makes no turn of its own;
-  left alone 10 s it roams again: back to its person over a second, round to
-  its nearest face in 0.9 s, turning by itself, floating a little (with no
-  one, it drifts round the middle of the room). A hand is the one thing that
-  can change the turn's speed in an instant (a finger stops dead, a flick is
-  over in two frames), so from the moment it is taken until it rests what is
-  drawn follows the angle a 50 ms glide behind: caught mid-turn it runs on by
-  its speed times the glide and stops, flicked it gathers the finger's speed
-  over a few frames. A tap is timed by the events' own stamps (a slow frame
-  between them is not a long press). `scripts/portal-touch-check.mjs` checks
-  every gesture with touch points through the debugger (24 checks: the tap,
-  the wind-up and its landing, the catch, the two-finger move and pinch and
-  that a twist of them turns nothing, the turn by the page's own rule, the
-  angle kept, a flick's landing, the idle return to a face). How it turns (`src/render/turn.ts`;
+  zoom. Now that I think about it. Probably more natural.", and later: "We
+  also need window rotation [on] the gimbal in x and y for a facing
+  direction.... and then spin around Y. I'm getting pinch zoom and facing lock
+  on two finger drag that I can't remedy."). One finger aims it, on a gimbal
+  of two rings: the outer about the level line across the camera's view (it
+  tips, up to 1.2 rad either way), the inner about its own upright as tipped
+  (it turns round, as far as you like). Dragged over the picture, the face of
+  it toward the camera goes with the finger, across and up and down, its half
+  width a quarter turn either way (a finger drawn from one edge to the other
+  turns it over). Let go slowly it stays facing as it was left. Let go moving
+  across (a flick: over 1.6 rad/s, the finger's own speed over its last 100 ms
+  by the events' stamps, 14 rad/s at most) it spins on round that tipped
+  upright, coasts and lands on the facing it had before the flick, or its
+  back: a flick is a spin, not an aim, and what its own drag turned it by goes
+  with the spin. Every turn it makes (tap, flick, wind-up, its own) is about
+  that same upright and counted from the facing, so a face is the facing or
+  its back; taken in the hand mid-turn, where it stopped becomes the facing.
+  Two fingers place it: their middle moves it at its depth, and their pinch
+  brings it nearer or sends it further (0.45–6 m) only once their spread has
+  changed by more than 28 px and 14 % of itself, counted from there: two
+  fingers drawn across the picture move it and leave its depth alone (before,
+  any wobble of the spread was a zoom). They do not turn it, and the finger
+  left when one of them lifts does nothing. A tap turns it half round; a still
+  press on it catches it, whatever turn it was making; taps on the picture are
+  the portal's in this mode (no costume or effect change). With a mouse a drag
+  aims it, a drag with shift held moves it, the wheel brings it nearer or
+  sends it further. Put somewhere, it stays there in the room (someone can
+  walk through it); touched, it makes no turn of its own; left alone 10 s it
+  roams again: back to its person over a second, its facing back to the
+  camera and upright in 1.4 s (to whichever face is nearer, setting off and
+  arriving at rest), turning by itself, floating a little (with no one, it
+  drifts round the middle of the room). Aimed but not placed, it still stands
+  before its person and faces from there: its facing is kept against the line
+  to the camera, not against the room. A hand is the one thing that can change
+  the turn's speed in an instant (a finger stops dead, a flick is over in two
+  frames), so from the moment it is taken until it rests what is drawn follows
+  a 50 ms glide behind: caught mid-turn it runs on by its speed times the
+  glide and stops, flicked it gathers the finger's speed over a few frames. A
+  tap is timed by the events' own stamps (a slow frame between them is not a
+  long press). A finger whose release never reaches the page would stand in
+  the handler's count for good, every touch after it a second finger: a pinch
+  against a finger that is not there, and no turning, until the page is loaded
+  again. That is one reading of "pinch zoom and facing lock ... that I can't
+  remedy", and not confirmed on the phone (Strollzilla's stick met a lost
+  release on the same iPhone); so a finger is let go by more than its own
+  release: a first touch (a primary pointer) means no other is down, the touch
+  events' own list of touches is counted against the fingers held (60 ms after
+  the event, so it holds whichever of a touch's pointer and touch events a
+  browser sends first), and the page hidden or left drops them all. Each is counted and says why on the
+  console (`__costuma.portalHands.lost`). Safari's own pinch is refused on the
+  whole page while the portal is the mode. `scripts/portal-touch-check.mjs`
+  checks every gesture with touch points through the debugger (35 checks: the
+  tap, the wind-up and its landing, the catch, two fingers dragged with a
+  wobbling spread leaving the depth alone, the pinch past that and that a
+  twist turns nothing, the aim across and up by the page's own rule, the
+  facing kept, a flick's landing on the facing it had, a touch that never
+  lifts let go at the next first touch and by the touch events' count, the
+  idle return to the camera; `EVENTS=1` prints every event: its first failure
+  here was the check's own, a panel dragged so far left that the next
+  gesture's first finger came down off the screen). How it turns (`src/render/turn.ts`;
   founder, 2026-12-10: "I think the key in the music video is eventually
   rotation. Like, swooping continuous rotation.... so some injection of that
   would be cool. Static hold off frame could do that (sort of a logical
@@ -486,10 +518,14 @@ in `src/main.ts`.
   landings, the speed's continuity (a frame's change of the drawn speed
   through a flick, a catch and a coast), the angle kept after a slow release
   and that it never turns back, and `tests/portal.test.ts` that across, up and
-  front stay square through a banked swoop and that a panel turned by hand
-  waits out the idle time, then goes to its nearest face. A press whose
-  release never comes (the page hidden, the window left) lets go. Not seen on
-  a phone: whether a quarter turn for half its width is the right gearing when
+  front stay square through a banked swoop and through an aim and a tipped
+  spin, that a panel aimed by hand waits out the idle time and then turns back
+  to the camera with no jolt, and that it tips no further than its limit. Not
+  seen on a phone: any of the gimbal (whether tipping reads right with the
+  camera's picture mirrored, whether 1.2 rad is too far, whether a diagonal
+  flick should tip it at all), whether the pinch's dead zone is the right size
+  for a thumb and finger, whether the lost-release guard is what was wrong,
+  whether a quarter turn for half its width is the right gearing when
   it stands near and fills the screen (the pinch brings it as near as 0.45 m)
   or far and small, whether a flick's threshold is too eager (any release
   while the finger still moves sends it on to a face), whether a press beside

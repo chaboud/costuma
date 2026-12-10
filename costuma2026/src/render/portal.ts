@@ -44,6 +44,9 @@ export const PORTAL_TUNE = {
   /** seconds untouched before it roams again (follows its person and turns by itself), and how closely it keeps under
    *  a finger meanwhile (seconds: a glide, not a lag) */
   idle: 10, hand: 0.05,
+  /** by hand, its facing (the gimbal): radians it tips up or down at most; seconds it takes to turn back to the
+   *  camera, upright, when it goes back to roaming */
+  tilt: 1.2, aimBack: 1.4,
   /** metres: how near and how far the fingers may bring it */
   nearest: 0.45, farthest: 6,
   /** roaming: a slow float round where it would stand (metres; seconds a sway) */
@@ -185,13 +188,30 @@ export class Portal {
    * The player's hands (founder, 2026-12-10: "touch (including multi finger) to move the frame, to 'zoom' (move in and
    * out), and tap to flip. If idle long enough it can [roam]"; then: "one finger for spin and two for both position
    * and zoom"). Where two fingers put it (camera space: it stays there in the room, so someone can walk through it);
-   * null while it roams. The turn one finger gave it is the turn's own (render/turn.ts): left at an angle, it stays at
-   * it. Both are kept for PORTAL_TUNE.idle seconds after the last touch, then let go: it glides back to its person,
-   * turns to its nearest face and turns by itself again.
+   * null while it roams. The way one finger aimed it is its facing (the gimbal, below): left facing some way, it
+   * stays so. Both are kept for PORTAL_TUNE.idle seconds after the last touch, then let go: it glides back to its
+   * person, turns back to the camera and turns by itself again.
    */
   private user: { O: THREE.Vector3 } | null = null;
   private touchedAt = -Infinity;
   private clock = 0;
+  /**
+   * Which way it faces, by hand (founder, 2026-12-10: "We also need window rotation [on] the gimbal in x and y for a
+   * facing direction.... and then spin around Y"). Two rings: the outer about the level line across the camera's
+   * view (pitch: positive tips its front up), the inner about its own upright, which the outer has tipped (yaw:
+   * positive turns its front to the camera's right). Its turn (render/turn.ts: flips, spins, the coast onto a face)
+   * is about that same tipped upright, counted from the facing: a face is the facing, or its back. `aimTo` is where
+   * the hand has it, `aimAt` what is drawn, a glide behind; `back` is its way back to the camera when it roams again
+   * (yaw to the nearest face, pitch to none); `dragYaw` is what this hand has turned it by since it took it (a flick
+   * takes that with it: a spin, not an aim).
+   */
+  private readonly aimTo = { yaw: 0, pitch: 0 };
+  private readonly aimAt = { yaw: 0, pitch: 0 };
+  private back: { y0: number; p0: number; y1: number; p: number } | null = null;
+  private dragYaw = 0;
+  /** the facing as drawn: radians round its upright from facing the camera, and tipped up */
+  get yaw(): number { return this.aimAt.yaw; }
+  get pitch(): number { return this.aimAt.pitch; }
   /** what started the last turn (the debug readout, the touch check) */
   get cause(): Turn['cause'] { return this.turn.cause; }
   /** touched lately: its own turns wait */
@@ -207,13 +227,39 @@ export class Portal {
   }
   /** a finger still on the picture, doing nothing to it: in the hands, it stays in them */
   keep(): void { if (this.handled) this.touchedAt = this.clock; }
-  /** taken in the hand (a still press on it, a drag's start): whatever turn it was making stops where it is */
-  grab(): void { this.turn.grab(); this.touchedAt = this.clock; }
-  /** turned by the hand: radians round up since the last call (the side nearest the camera goes to the camera's right) */
-  turnBy(d: number): void { this.turn.turnBy(d); this.touchedAt = this.clock; }
-  /** out of the hand: it stays as it was left, or with a flick (`speed`: the finger's, rad/s) spins on and lands;
-   *  `still`: it stays */
-  letGo(still = false, speed?: number): void { this.turn.letGo(still, speed); this.touchedAt = this.clock; }
+  /** taken in the hand (a still press on it, a drag's start): whatever turn it was making stops where it is, and
+   *  where that is becomes its facing (the turn itself rests on a face: nothing is seen of the handing over) */
+  grab(): void {
+    if (!this.turn.inHand) {
+      this.turn.grab();
+      const off = this.turn.theta - Math.round(this.turn.theta / Math.PI) * Math.PI;
+      this.turn.shift(-off); this.aimTo.yaw += off; this.aimAt.yaw += off;
+      this.dragYaw = 0;
+    }
+    this.back = null;
+    this.touchedAt = this.clock;
+  }
+  /** aimed by the hand: radians since the last call, round its upright (the side nearest the camera goes to the
+   *  camera's right) and tipped (its front goes up), no further than PORTAL_TUNE.tilt */
+  aim(dyaw: number, dpitch = 0): void {
+    this.grab();
+    const T = PORTAL_TUNE;
+    this.aimTo.yaw += dyaw; this.dragYaw += dyaw;
+    this.aimTo.pitch = Math.max(-T.tilt, Math.min(T.tilt, this.aimTo.pitch + dpitch));
+  }
+  /** turned by the hand, round its upright alone */
+  turnBy(d: number): void { this.aim(d, 0); }
+  /** out of the hand: it stays facing as it was left; with a flick (`speed`: the finger's, rad/s round its upright)
+   *  it spins on and lands, and what this hand turned it by goes with the spin: it lands on the facing it had before,
+   *  or its back (a flick is a spin, not an aim). `still`: it stays */
+  letGo(still = false, speed = 0): void {
+    if (this.turn.inHand && !still && Math.abs(speed) >= TURN_TUNE.flick) {
+      this.turn.shift(this.dragYaw); this.aimTo.yaw -= this.dragYaw; this.aimAt.yaw -= this.dragYaw;
+    }
+    this.dragYaw = 0;
+    this.turn.letGo(still, speed);
+    this.touchedAt = this.clock;
+  }
   /** radians a finger's move of `dx` metres across it, at its depth, turns it: its half width is a quarter turn, so a
    *  finger drawn from one edge to the other turns it over */
   turnOf(dx: number): number { return ((Math.PI / 2) * dx) / Math.max(0.05, this.panel.hw); }
@@ -337,14 +383,31 @@ export class Portal {
     this.placed = true;
     // the turn (render/turn.ts): a dwell, then half round, and every third time a swoop (one and a half turns, or two
     // and a half on a strong beat and every other time; one way, then the other); a strong beat turns it sooner. In
-    // the player's hands it turns only as they turn it (a tap, a drag, a spin), and stays at whatever angle it was
-    // left; a finger on it, or a spin held, keeps it in the hands. Left alone, it first turns to its nearest face.
+    // the player's hands it turns only as they turn it (a tap, a flick, a spin) and faces as they aimed it; a finger
+    // on it, or a spin held, keeps it in the hands. Left alone, its facing first goes back to the camera.
     const turn = this.turn;
     if (turn.inHand || (turn.holding && this.handled)) this.touchedAt = this.clock;
     const handled = this.handled;
-    if (!handled && this.hold === null) turn.settle();
-    if (turn.busy) this.dwelt = 0; else this.dwelt += dt;
-    if (!handled && !turn.busy && this.hold === null && (this.dwelt > T.dwell || (this.dwelt > T.dwell / 2 && a.beat > T.beatTurn))) {
+    if (handled) this.back = null;
+    else if (this.hold === null) {
+      turn.settle();
+      // left alone, its facing goes back to the camera, upright (to whichever of its faces is nearer), setting off
+      // and arriving at rest
+      if (!this.back && !turn.busy && (Math.abs(this.aimTo.yaw) > 1e-4 || Math.abs(this.aimTo.pitch) > 1e-4))
+        this.back = { y0: this.aimTo.yaw, p0: this.aimTo.pitch, y1: Math.round(this.aimTo.yaw / Math.PI) * Math.PI, p: 0 };
+    }
+    if (this.back) {
+      const b = this.back;
+      b.p = Math.min(1, b.p + dt / T.aimBack);
+      const e = b.p * b.p * b.p * (b.p * (6 * b.p - 15) + 10);
+      this.aimTo.yaw = b.y0 + (b.y1 - b.y0) * e; this.aimTo.pitch = b.p0 * (1 - e);
+      // there: the half turns it went by are the turn's own (the same axis: nothing is seen)
+      if (b.p >= 1) { turn.shift(b.y1); this.aimTo.yaw = 0; this.aimAt.yaw -= b.y1; this.back = null; }
+    }
+    const kg = 1 - Math.exp(-dt / T.hand);
+    this.aimAt.yaw += (this.aimTo.yaw - this.aimAt.yaw) * kg; this.aimAt.pitch += (this.aimTo.pitch - this.aimAt.pitch) * kg;
+    if (turn.busy || this.back) this.dwelt = 0; else this.dwelt += dt;
+    if (!handled && !turn.busy && !this.back && this.hold === null && (this.dwelt > T.dwell || (this.dwelt > T.dwell / 2 && a.beat > T.beatTurn))) {
       turn.made++;
       if (turn.made % TURN_TUNE.swoopEvery === 0) {
         const nth = turn.made / TURN_TUNE.swoopEvery;
@@ -352,11 +415,13 @@ export class Portal {
       } else turn.flip(this.dwelt > T.dwell ? 'dwell' : 'beat');
     }
     turn.step(dt);
-    this.angle = this.hold ?? turn.shown;
+    this.angle = this.hold ?? turn.shown + this.aimAt.yaw;
     // it banks as it spins: the axis it turns about leans over, about the line to the camera (up stays square to
-    // that line, so across, up and front stay square to each other whatever the lean)
-    const axis = this.hold === null ? up.clone().applyAxisAngle(this.front, turn.lean) : up;
-    const N = this.front.clone().applyAxisAngle(axis, this.angle);
+    // that line, so across, up and front stay square to each other whatever the lean). Then the gimbal's outer ring:
+    // that axis and the line to the camera both tipped about the level line across the view; the turn and the
+    // facing's yaw are round the tipped axis
+    const axis = (this.hold === null ? up.clone().applyAxisAngle(this.front, turn.lean) : up.clone()).applyAxisAngle(this.across, -this.aimAt.pitch);
+    const N = this.front.clone().applyAxisAngle(this.across, -this.aimAt.pitch).applyAxisAngle(axis, this.angle);
     this.panel.N.copy(N);
     this.panel.V.copy(axis);
     this.panel.U.crossVectors(axis, N).normalize();

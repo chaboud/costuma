@@ -673,7 +673,7 @@ function rayAt(x: number, y: number): THREE.Vector3 | null {
   const vx = c.ox + (c.mirror ? c.cw - cx : cx) / c.s, vy = c.oy + cy / c.s;
   return new THREE.Vector3((vx - K.cx) / K.f, -(vy - K.cy) / K.f, -1);
 }
-portalTouch(canvas, portal, rayAt, portalActive);
+const portalHands = portalTouch(canvas, portal, rayAt, portalActive);
 canvas.addEventListener('click', (e) => {
   if (!started) return;
   if (portalActive()) { swallowTap = false; return; }
@@ -1281,7 +1281,7 @@ function boot(): void {
   scrollablePicker($('picker'));
   requestAnimationFrame(loop);
   const w = window as unknown as { __costuma: unknown };
-  w.__costuma = { stage, tracker, settings, start, choose, party, portal, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, PENCIL_TUNE, camera, intrinsics };
+  w.__costuma = { stage, tracker, settings, start, choose, party, portal, portalHands, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, PENCIL_TUNE, camera, intrinsics };
   if (TEST && SYNTH) void start();
 }
 boot();

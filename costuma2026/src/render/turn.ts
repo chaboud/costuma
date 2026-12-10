@@ -114,6 +114,13 @@ export class Turn {
     this.omega = still || Math.abs(speed) < T.flick ? 0 : Math.max(-T.maxFlick, Math.min(T.maxFlick, speed));
   }
   get inHand(): boolean { return this.grabbed; }
+  /** the angle counted from elsewhere: everything it holds moves by `d` (where it is, where it is going, what is
+   *  drawn), its motion as it was. The portal's facing and its turn are about one axis: this hands an angle from one
+   *  to the other with nothing seen (render/portal.ts) */
+  shift(d: number): void {
+    this.theta += d; this.out += d;
+    if (this.tw) { this.tw.from += d; this.tw.to += d; }
+  }
 
   /** one and a half turns (or two and a half), leaning; `dir` ±1 */
   swoop(dir: number, long = false): void {

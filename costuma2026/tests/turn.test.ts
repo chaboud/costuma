@@ -198,4 +198,21 @@ describe('the panel\'s turn', () => {
     v.grab(); v.flip(); v.swoop(1); run(v, 2);
     expect(v.theta).toBe(0);
   });
+  it('counted from elsewhere (shift), nothing about its motion changes: the same move, the same speed, the same glide', () => {
+    // (a coast lands on a face, and the faces do not move with it: there, only a shift of whole half turns leaves
+    // the motion as it was)
+    const cases: [(t: Turn) => void, number][] = [[(t) => t.flip(), 1.25], [(t) => { t.hold(1); }, 1.25], [(t) => { t.turnBy(0.5); t.letGo(false, 6); }, 3 * Math.PI]];
+    for (const [set, d] of cases) {
+      const a = new Turn(), b = new Turn();
+      set(a); set(b);
+      run(a, 0.3); run(b, 0.3);
+      b.shift(d);
+      for (let i = 0; i < 240; i++) {
+        a.step(1 / 60); b.step(1 / 60);
+        expect(b.shown - a.shown).toBeCloseTo(d, 9);
+        expect(b.theta - a.theta).toBeCloseTo(d, 9);
+        expect(b.omega).toBeCloseTo(a.omega, 9);
+      }
+    }
+  });
 });

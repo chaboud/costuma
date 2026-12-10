@@ -148,13 +148,72 @@ describe('the portal in the room', () => {
     // well past a dwell, it has not turned
     run(PORTAL_TUNE.idle - 2);
     expect(p.angle).toBeCloseTo(Math.PI / 4, 3);
-    // left alone, it turns to its nearest face (the front it was nearer), then its dwell turns it again
-    run(1.2 + TURN_TUNE.settle);
+    // left alone, it turns back to the camera (the front it was nearer), then its dwell turns it again
+    run(1.2 + PORTAL_TUNE.aimBack + 0.8);
     expect(p.handled).toBe(false);
     expect(p.angle).toBeCloseTo(0, 6);
     run(PORTAL_TUNE.dwell + TURN_TUNE.flip + 0.3);
     expect(p.angle).toBeCloseTo(Math.PI, 6);
     expect(p.cause).toBe('dwell');
+  });
+
+  it('aimed by one finger it faces as it was left, across and up; a flick spins it round its tipped upright and lands on that facing; left alone it turns back to the camera, upright', () => {
+    const x = setup(undefined), { p } = x, run = runner(x);
+    p.on = true;
+    run(1);
+    const square = () => {
+      const P = p.panel;
+      expect(Math.abs(P.N.dot(P.U))).toBeLessThan(1e-6); expect(Math.abs(P.N.dot(P.V))).toBeLessThan(1e-6); expect(Math.abs(P.U.dot(P.V))).toBeLessThan(1e-6);
+      expect(P.N.length()).toBeCloseTo(1, 6);
+    };
+    // a finger drawn a quarter of its width to the right and as far up: an eighth of a turn each way
+    const q = p.turnOf(p.panel.hw / 2);
+    for (let i = 0; i < 15; i++) { p.aim(q / 15, q / 15); run(1 / 30); square(); }
+    run(0.3);
+    p.letGo();
+    run(1);
+    expect(p.yaw).toBeCloseTo(Math.PI / 4, 3);
+    expect(p.pitch).toBeCloseTo(Math.PI / 4, 3);
+    // its front has gone to the camera's right and up (outer ring: tipped; inner: round the tipped upright)
+    const N = p.panel.N, V = p.panel.V;
+    expect(N.x).toBeCloseTo(Math.SQRT1_2, 1); expect(N.y).toBeCloseTo(0.5, 1); expect(N.z).toBeCloseTo(0.5, 1);
+    expect(V.y).toBeCloseTo(Math.SQRT1_2, 1); expect(V.z).toBeCloseTo(-Math.SQRT1_2, 1);
+    // it stays, and makes no turn of its own, while in the hands (not placed, it still floats where it stands, and
+    // faces from there: a degree or two)
+    const facing = N.clone(), upright = V.clone();
+    run(PORTAL_TUNE.idle - 3);
+    expect(p.panel.N.dot(facing)).toBeGreaterThan(0.999);
+    expect(p.yaw).toBeCloseTo(Math.PI / 4, 6); expect(p.pitch).toBeCloseTo(Math.PI / 4, 6);
+    // a flick across it: it spins on round its upright, tipped as it is, and comes to rest on the facing it had, or
+    // its back; what the flick's own drag turned it by went with the spin
+    for (let i = 0; i < 3; i++) { p.aim(0.12, 0); run(1 / 30); }
+    p.letGo(false, 8);
+    let off = 0, turned = 0, prev = p.angle;
+    run(8, () => { off = Math.max(off, 1 - p.panel.V.dot(upright)); turned += Math.abs(p.angle - prev); prev = p.angle; square(); });
+    expect(turned).toBeGreaterThan(Math.PI * 0.9);
+    // (it banks a little as it spins: the axis leans by TURN_TUNE.lean at most)
+    expect(off).toBeLessThan(1 - Math.cos(TURN_TUNE.lean + 0.05));
+    expect(p.turn.busy).toBe(false);
+    expect(Math.abs(p.panel.N.dot(facing))).toBeGreaterThan(0.999);
+    expect(p.panel.V.dot(upright)).toBeGreaterThan(0.999);
+    expect(Math.abs(Math.sin(p.turn.theta))).toBeLessThan(1e-9);
+    expect(p.yaw).toBeCloseTo(Math.PI / 4, 3);
+    // tipped no further than its limit, however far the finger goes
+    for (let i = 0; i < 30; i++) { p.aim(0, 0.2); run(1 / 30); }
+    p.letGo();
+    run(0.6);
+    expect(p.pitch).toBeCloseTo(PORTAL_TUNE.tilt, 3);
+    // left alone: back to the camera, upright, setting off and arriving at rest (no step in its turning)
+    run(PORTAL_TUNE.idle - 1.5);
+    let step = 0, last = p.panel.N.clone(), jerk = 0, lastStep = 0;
+    run(1.5 + PORTAL_TUNE.aimBack + 1, () => { const d = p.panel.N.angleTo(last); jerk = Math.max(jerk, Math.abs(d - lastStep)); step = Math.max(step, d); lastStep = d; last = p.panel.N.clone(); square(); });
+    expect(p.yaw).toBeCloseTo(0, 5); expect(p.pitch).toBeCloseTo(0, 5);
+    expect(Math.abs(p.panel.N.z)).toBeGreaterThan(0.99);
+    expect(p.panel.V.y).toBeGreaterThan(0.999);
+    expect(Math.abs(Math.sin(p.angle))).toBeLessThan(1e-5);
+    // (a frame's turn never changes by more than a few thousandths of a radian from the frame before: no jolt)
+    expect(step).toBeGreaterThan(0.01);
+    expect(jerk).toBeLessThan(0.012);
   });
 
   it('knows where a ray meets it: on its frame, beside it, and on which side', () => {
