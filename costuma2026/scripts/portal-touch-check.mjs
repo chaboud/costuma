@@ -254,8 +254,10 @@ s0 = await state();
     const e = new Event('touchend'); Object.defineProperty(e, 'touches', { value: [] });
     window.dispatchEvent(e);
   }, [px, py]);
-  // (counted a moment after the event: TOUCH_TUNE.settleMs)
-  await page.waitForTimeout(400);
+  // (counted a moment after the event, TOUCH_TUNE.settleMs, on a timer: wait for the count itself, not a time. A
+  // fixed 400 ms failed here once, with this check and the pencil's running at once on software GL: the fingers
+  // were let go, the log said so, after the state had been read)
+  await page.waitForFunction((n) => window.__costuma.portalHands.lost >= n, s1.lost + 2, { timeout: 30000, polling: 50 }).catch(() => {});
   const s2 = await state();
   ok(s2.fingers === 0 && s2.lost === s1.lost + 2 && !s2.inHand && !s2.holding, `two held with no touch left on the page are let go by the touch events' count (${s2.lost - s1.lost} lost, ${s2.fingers} held)`);
 }
