@@ -10,9 +10,13 @@
 //    within 20° of the hand's own lean; with it on, far less. The hand is given a lean of 15° for this: its own 62°
 //    is 28° from an upright leg, and strokes along a leg (strayed a little, the leg not quite upright) read as
 //    within 20° of both — the first run of this check said 56 % and 44 % and could not tell the two apart.
+//  - the fine marks (an eye, a mouth: what is small and dark against what lies round it) are drawn inside people's
+//    cut-outs and nowhere else: drawn as data (PENCIL_TUNE.debug 6: the marks red, who is a person green), a share
+//    of the people's pixels is marked, almost none of the room's, and with the marks' ink at 0 none at all (the
+//    same picture then holds no marks: what was counted was the marks).
 // A simpler measure than the one the stills were read with (no local paper estimate: ours is even), so the bounds are
 // wide; this machine's GL is software, and what a phone's frame costs is not measured here.
-// Exit 1 on a failure.   npm run build && node scripts/pencil-check.mjs [out.png [shade.png]]
+// Exit 1 on a failure.   npm run build && node scripts/pencil-check.mjs [out.png [shade.png [marks.png]]]
 import { createRequire } from 'node:module';
 import { serveBuild } from './serve.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -127,6 +131,28 @@ const lean = (follow) => page.evaluate(async (follow) => {
 const off = await lean(0), on = await lean(null);
 ok(off.weight > 50 && off.share > 0.45, `with following off, ${(100 * off.share).toFixed(0)} % of the shade's strokes are within 20° of the hand's lean (set to ${off.at.toFixed(0)}° for this)`);
 ok(on.weight > 50 && on.share < 0.75 * off.share, `with it on, ${(100 * on.share).toFixed(0)} %: the strokes have turned to the work's lines`);
+// the fine marks, drawn as data: where they are, and who is a person there (one picture: the dancers move)
+const marks = (ink) => page.evaluate(async (ink) => {
+  const c = window.__costuma, T = c.PENCIL_TUNE, was = { debug: T.debug, fineInk: T.fineInk, fps: c.portal.pencil.fps };
+  T.debug = 6; if (ink !== null) T.fineInk = ink; c.portal.pencil.fps = 1;
+  const n0 = c.portal.pencil.drawings;
+  await new Promise((done) => { const tick = () => (c.portal.pencil.drawings >= n0 + 2 ? done() : setTimeout(tick, 100)); tick(); });
+  const g = await window.__grab(), A = window.__grabs[g.i].data, n = A.width * A.height;
+  // (the paper's tooth lightens what it shows by up to a seventh: the bounds leave room for that)
+  let inside = 0, outside = 0, mIn = 0, mOut = 0;
+  for (let i = 0; i < n; i++) {
+    const mark = A.data[4 * i] > 128, who = A.data[4 * i + 1];
+    if (who > 153) { inside++; if (mark) mIn++; } else if (who < 64) { outside++; if (mark) mOut++; }
+  }
+  T.debug = was.debug; T.fineInk = was.fineInk; c.portal.pencil.fps = was.fps;
+  return { people: inside / n, room: outside / n, in: mIn / Math.max(1, inside), out: mOut / Math.max(1, outside), i: g.i };
+}, ink);
+const fm = await marks(null), f0 = await marks(0);
+ok(fm.people > 0.02 && fm.room > 0.5, `people are cut out of ${(100 * fm.people).toFixed(1)} % of the page, the room is ${(100 * fm.room).toFixed(1)} %`);
+ok(fm.in > 0.01 && fm.in < 0.35, `fine marks cover ${(100 * fm.in).toFixed(1)} % of the people`);
+ok(fm.out < 0.0005, `and ${(100 * fm.out).toFixed(3)} % of the room: the detail is the people's alone`);
+ok(f0.in < 0.0005 && f0.out < 0.0005, `with the marks' ink at 0 the same picture holds none (${(100 * f0.in).toFixed(3)} % of the people)`);
+if (process.argv[4]) { const { writeFileSync } = await import('node:fs'); writeFileSync(process.argv[4], Buffer.from((await page.evaluate((i) => window.__grabs[i].cv.toDataURL('image/png'), fm.i)).split(',')[1], 'base64')); }
 if (process.argv[3]) { const { writeFileSync } = await import('node:fs'); writeFileSync(process.argv[3], Buffer.from((await page.evaluate((i) => window.__grabs[i].cv.toDataURL('image/png'), on.i)).split(',')[1], 'base64')); }
 if (process.argv[2]) { const { writeFileSync } = await import('node:fs'); writeFileSync(process.argv[2], Buffer.from((await page.evaluate((i) => window.__grabs[i].cv.toDataURL('image/png'), (next ?? first).i)).split(',')[1], 'base64')); }
 console.log(fails ? `${fails} failed` : 'all ok');

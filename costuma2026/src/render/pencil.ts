@@ -30,8 +30,12 @@
 // Founder, later the same day: "We need slightly stronger stroking and image contrast (like someone shaded a
 // sketch), and it would be nice if the pencil stroking followed the lines of the work more (valleys of edge
 // detection or smoothed gradient probably does it, but play around)": the levels, the pressure, the following.
+// Founder, 2026-12-13: "Texture for take on me can't just be depth edges. We need to see faces. Maybe a simple edge
+// filter as input to stroke generation?": a sixth pass, the fine marks (what is small and dark against what lies
+// right round it: an eye, a mouth), which the gathering of step 5 averages away; and, of a first try that marked the
+// room too, "Probably just do body cutout for detail boost": they are drawn inside people's cut-outs only.
 // It is drawn PENCIL_TUNE.fps times a second, not every frame: the drawn world moves on held drawings while the
-// real one moves at the camera's rate, and the five passes cost a fraction of a frame.
+// real one moves at the camera's rate, and the passes cost a fraction of a frame.
 import * as THREE from 'three';
 
 export const PENCIL_TUNE = {
@@ -55,6 +59,21 @@ export const PENCIL_TUNE = {
   sigma: 2.0, run: 2.1, line0: 0.04, line1: 0.1,
   /** the room's lines and shade against a person's */
   room: 0.6,
+  /** fine marks (founder, 2026-12-13: "Texture for take on me can't just be depth edges. We need to see faces.
+   *  Maybe a simple edge filter as input to stroke generation?"; and of the first try, which marked the room too:
+   *  "Probably just do body cutout for detail boost"): what is small and darker than what lies right round it (an
+   *  eye, a brow, a nostril, the line of a mouth, a pair of glasses), which a line gathered 20 px along the flow
+   *  averages away: at dancing distance a face is 70 px of the page and was left bare. Drawn inside people's
+   *  cut-outs only (`fineRoom`: the room's marks against a person's, none); with no cut-out there are none. Two
+   *  bands, each the value's difference of two Gaussians taken level and upright and summed (a mark of any direction
+   *  answers): the narrower Gaussian's sigma of each. A mark is judged as an eye judges one, by how much darker it
+   *  is as a share of the brightness round it (where it starts, where it is full), less what the picture's noise
+   *  alone would answer (`fineNoise`, per band, times the gradient of the page's quietest place). Measured offline on two
+   *  photographs in three framings at a phone's page, clean and made dim (README, Take On Me): the darkest 3 % of a
+   *  face answers 0.13–0.16 (0.05–0.10 dim), a fleece coat 0.07, noise alone 0.015–0.024; the thresholds are lower
+   *  than those numbers ask, by eye, because the app's own picture answered weaker (why: not found).
+   *  `fineInk`: how dark a full mark is */
+  fine: 1.1, fineMid: 2.4, fine0: 0.02, fine1: 0.06, fineNoise: [0.1, 0.08] as [number, number], fineRoom: 0, fineInk: 0.95,
   /** shade: how much darker than its surroundings a tone is before a smudge starts, before strokes start, and where
    *  they are full; how much of the surroundings is the page's mean (the rest: the tone round about) */
   smudge0: 0.14, hatch0: 0.3, hatch1: 0.6, cross0: 1.25, page: 0.5,
@@ -81,7 +100,8 @@ export const PENCIL_TUNE = {
   /** how broad a look (a mip of the tone, itself a quarter size) decides a cross-hatch stroke: a mass, not a limb */
   mass: 2.6,
   /** review: 1 draws the tone the shade is judged by (white: none; black: 1 and over), 2 the way the work's lines
-   *  run (the hue) and how sure (the brightness), 3 who is a person, 4 the drawing with its shade alone (no lines) */
+   *  run (the hue) and how sure (the brightness), 3 who is a person, 4 the drawing with its shade alone (no lines),
+   *  5 its fine marks alone, 6 the fine marks (red) and who is a person (green), for the check */
   debug: 0,
   /** paper and lead */
   paper: [0.8, 0.825, 0.945] as [number, number, number], lead: [0.21, 0.24, 0.36] as [number, number, number],
@@ -181,9 +201,41 @@ const DOG = COMMON + /* glsl */ `
     gl_FragColor = vec4(clamp(0.5 + D * 16.0, 0.0, 1.0), T.r, T.g, clamp(0.5 + D2 * 16.0, 0.0, 1.0));
   }`;
 
+// the fine marks' two bands (rg): the value's difference of Gaussians taken level and upright, summed (a second
+// derivative each way: their sum answers a mark of any direction)
+const FINE = COMMON + /* glsl */ `
+  uniform sampler2D uPrep;
+  uniform vec2 uPx, uSf;
+  float dog(vec2 dir, float se) {
+    float sr = 1.6 * se, st = sr * 0.5;
+    float a = 0.0, b = 0.0, wa = 0.0, wb = 0.0;
+    for (int i = -4; i <= 4; i++) {
+      float x = float(i) * st;
+      float Y = texture2D(uPrep, vUv + dir * x * uPx).b;
+      float we = exp(-0.5 * x * x / (se * se)), wr = exp(-0.5 * x * x / (sr * sr));
+      a += Y * we; wa += we; b += Y * wr; wb += wr;
+    }
+    return a / wa - b / wb;
+  }
+  void main() {
+    float f = dog(vec2(1.0, 0.0), uSf.x) + dog(vec2(0.0, 1.0), uSf.x);
+    float g = dog(vec2(1.0, 0.0), uSf.y) + dog(vec2(0.0, 1.0), uSf.y);
+    gl_FragColor = vec4(clamp(0.5 + f * 6.0, 0.0, 1.0), clamp(0.5 + g * 6.0, 0.0, 1.0), 0.0, 1.0);
+  }`;
+
+// the picture's noise: the gradient of the page's quietest place (its least mean over a block some 30 px across),
+// with a little of the page's mean (the quietest place is the least of its noise)
+const STAT = COMMON + /* glsl */ `
+  uniform sampler2D uFlow;
+  void main() {
+    float lo = 1.0;
+    for (int j = 0; j < 10; j++) for (int i = 0; i < 10; i++) lo = min(lo, textureLod(uFlow, (vec2(float(i), float(j)) + 0.5) / 10.0, 5.0).a);
+    gl_FragColor = vec4(mix(lo, textureLod(uFlow, vec2(0.5), 16.0).a, 0.15), 0.0, 0.0, 1.0);
+  }`;
+
 // 5. the drawing: lines gathered along the flow, the shade's strokes and smudge, on paper
 const DRAW = COMMON + /* glsl */ `
-  uniform sampler2D uDog, uFlow, uTone, uMask;
+  uniform sampler2D uDog, uFlow, uTone, uMask, uFine, uStat;
   uniform vec4 uOn, uCrop;
   uniform float uMirror, uS, uSeed, uSeedH;
   uniform vec2 uPx;
@@ -193,7 +245,9 @@ const DRAW = COMMON + /* glsl */ `
   uniform vec4 uPatch;  // patch, stray, bend, page
   uniform vec4 uFollow; // follow, sway, ink, wash
   uniform vec3 uLight;  // light, span, flat
-  uniform float uDebug, uTrim, uMass;
+  uniform float uDebug, uTrim, uMass, uFineInk;
+  uniform vec4 uFineT;  // fine0, fine1, the room's share
+  uniform vec2 uFineN;  // the noise's answer in each band
   // the page's levels (main sets them): what stands for paper, and from there to the darkest shade
   float gRef, gSpan;
   uniform vec3 uPaper, uLead;
@@ -351,7 +405,16 @@ const DRAW = COMMON + /* glsl */ `
     h = max(h, strokes(rp, 13.0 + uSeedH, uHand.x + 0.5, uHand.y * 3.0, uHand.z * 1.7, uHand.w * 0.7, 2.0, 0.0, uShade.x + 0.06, uShade.y + 0.1, who * mix(0.6, 1.0, person), under, 0.6) * 0.65 * (1.0 - smoothstep(uShade.y, uShade.z, tone)));
     // the room: a few short level dashes where it is dark (a floor's shadow, a corner)
     h = max(h, strokes(rp, 19.0 + uSeedH, 0.04, uHand.y * 2.8, uHand.z * 0.4, uHand.w * 0.75, 0.0, 0.0, uShade.y, uShade.z, (1.0 - person) * cut * 0.8, under, 0.6) * 0.6);
-    if (uDebug > 3.5) line = 0.0;
+    // fine marks, inside people's cut-outs: what is small and darker than what lies right round it, as a share of
+    // the brightness there, less what noise alone answers
+    vec2 fd = -(texture2D(uFine, vUv).rg - 0.5) / 6.0 - uFineN * texture2D(uStat, vec2(0.5)).r;
+    float whoF = mix(uFineT.z, 1.0, person);
+    vec2 fw = fd * whoF / (textureLod(uTone, vUv, 1.3).r + 0.08);
+    float fine = max(smoothstep(uFineT.x, uFineT.y, fw.x), 0.85 * smoothstep(uFineT.x, uFineT.y, fw.y));
+    fine *= uFineInk * (0.75 + 0.25 * noise(rp / 9.0 + uSeed * 2.3));
+    if (uDebug > 4.5) { line = 0.0; h = 0.0; smudge = 0.0; }
+    else if (uDebug > 3.5) { line = 0.0; fine = 0.0; }
+    line = max(line, fine);
     float dark = 1.0 - (1.0 - line * 0.88) * (1.0 - h * uFollow.z) * (1.0 - smudge);
     gl_FragColor = vec4(mix(uPaper, uLead, clamp(dark, 0.0, 0.94)), 1.0);
     if (uDebug > 0.5 && uDebug < 3.5) {
@@ -359,6 +422,7 @@ const DRAW = COMMON + /* glsl */ `
       vec3 hue = 0.5 + 0.5 * cos(2.0 * wy.x + vec3(0.0, 2.094, 4.189));
       gl_FragColor.rgb = uDebug < 1.5 ? vec3(1.0 - clamp(tone, 0.0, 1.0)) : uDebug < 2.5 ? hue * (0.25 + 0.75 * wy.y) : vec3(person, cut, who);
     }
+    if (uDebug > 5.5) gl_FragColor.rgb = vec3(fine, person, 0.0);
   }`;
 
 export class Pencil {
@@ -374,11 +438,15 @@ export class Pencil {
   private flowT: THREE.WebGLRenderTarget | null = null;
   private dogT: THREE.WebGLRenderTarget | null = null;
   private toneT: THREE.WebGLRenderTarget | null = null;
+  private fineT: THREE.WebGLRenderTarget | null = null;
+  private readonly statT: THREE.WebGLRenderTarget;
   private outT: THREE.WebGLRenderTarget | null = null;
   private readonly prep: THREE.ShaderMaterial;
   private readonly blur: THREE.ShaderMaterial;
   private readonly dog: THREE.ShaderMaterial;
   private readonly tone: THREE.ShaderMaterial;
+  private readonly fine: THREE.ShaderMaterial;
+  private readonly stat: THREE.ShaderMaterial;
   private readonly draw: THREE.ShaderMaterial;
   private readonly quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   private readonly scene = new THREE.Scene();
@@ -393,8 +461,11 @@ export class Pencil {
     this.tone = mat(TONE, { uFrame: { value: null }, uPx: { value: new THREE.Vector2() } });
     this.blur = mat(BLUR, { uTex: { value: null }, uDir: { value: new THREE.Vector2() } });
     this.dog = mat(DOG, { uPrep: { value: null }, uFlow: { value: null }, uPx: px, uSe: { value: 1 } });
+    this.fine = mat(FINE, { uPrep: { value: null }, uPx: px, uSf: { value: new THREE.Vector2() } });
+    this.stat = mat(STAT, { uFlow: { value: null } });
+    this.statT = this.target(1, 1);
     this.draw = mat(DRAW, {
-      uDog: { value: null }, uFlow: { value: null }, uTone: { value: null }, uMask: mask.uMask, uOn: mask.uOn, uCrop: shared.uCrop, uMirror: shared.uMirror,
+      uDog: { value: null }, uFlow: { value: null }, uTone: { value: null }, uFine: { value: null }, uStat: { value: this.statT.texture }, uFineT: { value: new THREE.Vector4() }, uFineN: { value: new THREE.Vector2() }, uFineInk: { value: 0 }, uMask: mask.uMask, uOn: mask.uOn, uCrop: shared.uCrop, uMirror: shared.uMirror,
       uS: S, uSeed: seed, uSeedH: { value: 0 }, uPx: px,
       uLine: { value: new THREE.Vector4() }, uShade: { value: new THREE.Vector4() }, uHand: { value: new THREE.Vector4() }, uPatch: { value: new THREE.Vector4() }, uFollow: { value: new THREE.Vector4() }, uLight: { value: new THREE.Vector3() }, uDebug: { value: 0 }, uTrim: { value: 0 }, uMass: { value: 0 },
       uPaper: { value: new THREE.Vector3() }, uLead: { value: new THREE.Vector3() },
@@ -422,9 +493,9 @@ export class Pencil {
     const w = Math.max(16, Math.round(bw * k)), h = Math.max(16, Math.round(bh * k));
     if (w === this.w && h === this.h) return;
     this.w = w; this.h = h;
-    for (const t of [this.prepT, this.tmpT, this.flowT, this.dogT, this.outT, this.toneT]) t?.dispose();
+    for (const t of [this.prepT, this.tmpT, this.flowT, this.dogT, this.outT, this.toneT, this.fineT]) t?.dispose();
     this.prepT = this.target(w, h); this.tmpT = this.target(w, h); this.flowT = this.target(w, h, true);
-    this.dogT = this.target(w, h); this.outT = this.target(w, h);
+    this.dogT = this.target(w, h); this.outT = this.target(w, h); this.fineT = this.target(w, h);
     this.toneT = this.target(Math.max(4, Math.round(w / 4)), Math.max(4, Math.round(h / 4)), true);
     this.shown = -1;
   }
@@ -455,6 +526,9 @@ export class Pencil {
     (d.uPatch!.value as THREE.Vector4).set(T.patch, T.stray, T.bend, T.page);
     (d.uFollow!.value as THREE.Vector4).set(T.follow, T.sway, T.ink, T.wash);
     (d.uLight!.value as THREE.Vector3).set(T.light, T.span, T.flat);
+    (d.uFineT!.value as THREE.Vector4).set(T.fine0, T.fine1, T.fineRoom, 0);
+    (d.uFineN!.value as THREE.Vector2).fromArray(T.fineNoise);
+    d.uFineInk!.value = T.fineInk;
     d.uDebug!.value = T.debug;
     d.uTrim!.value = T.trim;
     d.uMass!.value = T.mass;
@@ -474,7 +548,12 @@ export class Pencil {
     this.dog.uniforms.uPrep!.value = this.prepT!.texture; this.dog.uniforms.uFlow!.value = this.flowT!.texture;
     this.dog.uniforms.uSe!.value = Math.max(0.8, T.sigma * S);
     pass(this.dog, this.dogT!);
-    d.uDog!.value = this.dogT!.texture; d.uFlow!.value = this.flowT!.texture; d.uTone!.value = this.toneT!.texture;
+    this.fine.uniforms.uPrep!.value = this.prepT!.texture;
+    (this.fine.uniforms.uSf!.value as THREE.Vector2).set(Math.max(0.7, T.fine * S), Math.max(1.4, T.fineMid * S));
+    pass(this.fine, this.fineT!);
+    this.stat.uniforms.uFlow!.value = this.flowT!.texture;
+    pass(this.stat, this.statT);
+    d.uDog!.value = this.dogT!.texture; d.uFlow!.value = this.flowT!.texture; d.uTone!.value = this.toneT!.texture; d.uFine!.value = this.fineT!.texture;
     pass(this.draw, this.outT!);
     renderer.setRenderTarget(before);
     renderer.autoClear = auto;

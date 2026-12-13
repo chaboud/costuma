@@ -586,7 +586,32 @@ in `src/main.ts`.
   47 % on the dancers and failed the check below. Read with the stills'
   measure, marks over 0.2 went from 12.6 to 18.8 % (a video frame), 5.1 to
   10.2 % (the yoga photo) and 8.7 to 9.8 % (the dancers), darkest marks from
-  0.41–0.45 of the paper to 0.36–0.38 (the video's own: 0.47 and 0.17). It
+  0.41–0.45 of the paper to 0.36–0.38 (the video's own: 0.47 and 0.17).
+  2026-12-13: "Texture for take on me can't just be depth edges. We need to
+  see faces. Maybe a simple edge filter as input to stroke generation?" The
+  lines were already an edge filter of the picture, but one that keeps what
+  runs on for 20 px and averages the rest away: a person at dancing distance
+  has a face some 70 px tall on a phone's page, and it came out bare inside
+  its outline (two test photographs showed it: a head as an oval, sunglasses
+  as nothing). So there are fine marks now: what is small and darker than
+  what lies right round it, in two bands (a difference of Gaussians of 1.1
+  and 2.4 px, taken level and upright and summed, so a mark of any direction
+  answers), judged by how much darker it is as a share of the brightness
+  round it, less what the picture's own noise would answer (the gradient of
+  the page's quietest place stands for the noise). Measured offline with the
+  shader's steps in numpy, on two public sample photographs in three
+  framings at a phone's page (kept in the session's scratch, in no repo),
+  clean and with contrast cut, blur and noise added for a dim room: the
+  darkest 3 % of a face answers 0.13–0.16 clean and 0.05–0.10 dim, a fleece
+  coat 0.07, pavement in sun 0.09, noise alone 0.015–0.024. The first try
+  drew them everywhere, the room at three quarters weight; the founder, on
+  seeing it: "the right side one from the yoga pose was better. Probably
+  just do body cutout for detail boost". So they are drawn inside people's
+  cut-outs only, and the room is as it was; someone the pose model is not
+  tracking gets none. A mark starts at 0.02 and is full at 0.06: lowered by
+  eye from the 0.03–0.09 the offline numbers gave, because the app's own
+  picture answered weaker than the offline one, and why was not found.
+  `PENCIL_TUNE.debug = 5` draws the fine marks alone. It
   is drawn
   12 times a second and held (`?pencilfps=`): the frames between show the same
   drawing, the strokes stand for two drawings, and the real side of the panel
@@ -602,12 +627,19 @@ in `src/main.ts`.
   (10.5 % of pixels changed), and that the shade follows the work: with the
   hand's lean set to 15° (its own 62° is too near an upright leg to tell
   apart) 61 % of the strokes' weight is within 20° of the lean with following
-  off and 26–27 % with it on. `?pencil=all` draws the whole picture, no panel. Not seen with a real
-  hand through it, nor on a phone: what it costs (six passes over about half a
+  off and 20–27 % with it on, and that the fine marks are the people's alone
+  (drawn as data, `debug = 6`: 16.5 % of the people's pixels marked, 0.000 %
+  of the room's, none with the marks' ink at 0; with the room's marks put
+  back the check fails at 1.1 %): 15 checks. `?pencil=all` draws the whole
+  picture, no panel. Not seen with a real
+  hand through it, nor on a phone: what it costs (seven passes over about half a
   megapixel twelve times a second and a full-screen pass each frame, where it
   was one pass a frame; the drawing pass now reads the flow up to fifteen
-  times more a pixel for each of three layers of strokes; plus the depth grid
-  on the CPU), whether the shade is too heavy on a real room (the test
+  times more a pixel for each of three layers of strokes, and the fine marks'
+  pass reads the picture 36 times a pixel; plus the depth grid
+  on the CPU), whether a face reads through a phone's own camera in a real
+  room (the test photographs are two, and the dim ones are made, not taken),
+  what the cut-out's soft edge does to the marks near it, whether the shade is too heavy on a real room (the test
   pictures are three), whether 12 a second
   reads as drawn or as stutter beside a camera picture at full rate, and
   whether a fast arm shows its held drawing lagging the panel's edge, which is
