@@ -31,6 +31,10 @@ await page.goto(`${server.url}index.html?test=1&synth=2&c=skeleton&pencilpx=${pr
 await page.waitForFunction(() => window.__costuma?.started && window.__costuma.frame > 8, null, { timeout: 240000 });
 await page.evaluate(() => { const c = window.__costuma; c.setScene('party'); c.chooseEffect('portal'); });
 await page.waitForFunction(() => window.__costuma.portal.level > 0.9, null, { timeout: 240000, polling: 500 });
+// the idle time is real time, and how long the steps below take is this machine's: until the step that is about
+// being left alone, the panel is never left alone (run beside another check on software GL, a flick's spin took over
+// ten seconds, the panel went back to its person before the next step, and that step failed for it)
+const idle = await page.evaluate(() => { const T = window.__costuma.PORTAL_TUNE, was = T.idle; T.idle = 1e6; return was; });
 // EVENTS=1: every pointer and touch event the picture gets, and what the handler holds after it
 if (process.env.EVENTS) {
   page.on('console', (m) => { if (/^ev /.test(m.text())) console.log('     ' + m.text()); });
@@ -263,6 +267,7 @@ s0 = await state();
 }
 
 // turned off a face again and left alone: it goes out of the hands, to its nearest face, and roams
+await page.evaluate((v) => { window.__costuma.PORTAL_TUNE.idle = v; }, idle);
 {
   [px, py] = await screenOfPanel();
   await touch('touchStart', [[px - 30, py]]);
@@ -273,7 +278,7 @@ s0 = await state();
   const a = await state();
   ok(a.handled && Math.abs(Math.sin(a.yaw)) > 0.1, `aimed off the camera (${a.yaw.toFixed(2)} rad round, tipped ${a.pitch.toFixed(2)}), it waits in the hands`);
 }
-await page.waitForTimeout(Number(process.env.IDLE ?? 12) * 1000);
+await page.waitForTimeout(Number(process.env.IDLE ?? idle + 2) * 1000);
 await frames(3);
 await page.waitForFunction(() => { const p = window.__costuma.portal; return !p.turn.busy && Math.abs(p.yaw) < 1e-4 && Math.abs(p.pitch) < 1e-4; }, null, { timeout: 240000, polling: 200 }).catch(() => {});
 s1 = await state();

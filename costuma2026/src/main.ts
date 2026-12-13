@@ -10,7 +10,7 @@ import { synthCrowd, synthMask } from './pose/synth';
 import { BONES, L } from './pose/landmarks';
 import { BG_VERT, Stage } from './render/stage';
 import { PRESETS, Party } from './render/party';
-import { Portal } from './render/portal';
+import { Portal, PORTAL_TUNE } from './render/portal';
 import { PENCIL_TUNE } from './render/pencil';
 import { portalTouch } from './ui/portal-touch';
 import { Beat } from './audio/beat';
@@ -1281,7 +1281,7 @@ function boot(): void {
   scrollablePicker($('picker'));
   requestAnimationFrame(loop);
   const w = window as unknown as { __costuma: unknown };
-  w.__costuma = { stage, tracker, settings, start, choose, party, portal, portalHands, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, PENCIL_TUNE, camera, intrinsics };
+  w.__costuma = { stage, tracker, settings, start, choose, party, portal, portalHands, beat, setScene, chooseEffect, get started() { return started; }, get frame() { return frame; }, get mic() { return mic; }, get hands() { return handTracker; }, LIGHT_TUNE, PENCIL_TUNE, PORTAL_TUNE, camera, intrinsics };
   if (TEST && SYNTH) void start();
 }
 boot();
